@@ -228,6 +228,38 @@ public class WebApiIntegrationTests
             return Task.FromResult(new List<ImageTask>());
         }
 
+        public Task<ImageTask?> TryAcquireLeaseAsync(string id, string owner, DateTime leaseUntil, CancellationToken cancellationToken = default)
+        {
+            if (_tasks.TryGetValue(id, out var task) &&
+                task.Status != ImageTaskStatus.Completed &&
+                task.Status != ImageTaskStatus.Failed &&
+                task.LeaseUntil < DateTime.UtcNow)
+            {
+                task.Status = ImageTaskStatus.Processing;
+                task.Attempts++;
+                task.LeaseOwner = owner;
+                task.LeaseUntil = leaseUntil;
+                task.LastUpdated = DateTime.UtcNow;
+                return Task.FromResult<ImageTask?>(task);
+            }
+            return Task.FromResult<ImageTask?>(null);
+        }
+
+        public Task<ImageTask?> TryReclaimStuckTaskAsync(string id, CancellationToken cancellationToken = default)
+        {
+            if (_tasks.TryGetValue(id, out var task) &&
+                task.Status == ImageTaskStatus.Processing &&
+                task.LeaseUntil < DateTime.UtcNow)
+            {
+                task.Status = ImageTaskStatus.Pending;
+                task.LeaseOwner = string.Empty;
+                task.LeaseUntil = default;
+                task.LastUpdated = DateTime.UtcNow;
+                return Task.FromResult<ImageTask?>(task);
+            }
+            return Task.FromResult<ImageTask?>(null);
+        }
+
         public void Complete(string id, string resultFileId)
         {
             var task = _tasks[id];

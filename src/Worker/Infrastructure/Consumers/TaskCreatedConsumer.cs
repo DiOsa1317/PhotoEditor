@@ -4,6 +4,7 @@ using Shared.Contracts;
 using Shared.Domain;
 using Shared.Infrastructure.Interfaces;
 using Shared.Telemetry;
+using Worker.Infrastructure.Errors;
 using Worker.Infrastructure.Interfaces;
 
 namespace Worker.Infrastructure.Consumers;
@@ -14,57 +15,44 @@ public class TaskCreatedConsumer : IConsumer<TaskCreated>
     private readonly IImageProcessor _imageProcessor;
     private readonly IPublishEndpoint _publishEndpoint;
     private readonly ITaskRepository _taskRepository;
+    private readonly ErrorClassifier  _errorClassifier;
+    private readonly TimeSpan _leaseDuration;
 
     public TaskCreatedConsumer(
         ITaskRepository taskRepository,
         IFileStorage fileStorage,
         IImageProcessor imageProcessor,
-        IPublishEndpoint publishEndpoint)
+        IPublishEndpoint publishEndpoint,
+        ErrorClassifier errorClassifier,
+        IConfiguration config)
     {
         _taskRepository = taskRepository;
         _fileStorage = fileStorage;
         _imageProcessor = imageProcessor;
         _publishEndpoint = publishEndpoint;
+        _errorClassifier = errorClassifier;
+        _leaseDuration = TimeSpan.FromSeconds(config.GetValue("Worker:LeaseDurationSeconds", 300));
     }
 
     public async Task Consume(ConsumeContext<TaskCreated> context)
     {
         var message = context.Message;
-        var task = await _taskRepository.FindByIdAsync(message.TaskId.ToString(), context.CancellationToken);
-        if (task == null) return;
+        var taskId = message.TaskId.ToString();
+        var existing = await _taskRepository.FindByIdAsync(taskId, context.CancellationToken);
+        if (existing == null) 
+            throw new InvalidOperationException($"Task with id {taskId} not found");
 
-        if (task.Status == ImageTaskStatus.Completed || task.Status == ImageTaskStatus.Failed)
+        if (existing.Status is ImageTaskStatus.Completed or ImageTaskStatus.Failed)
             return;
 
-        if (task.Status == ImageTaskStatus.Processing)
-        {
-            if (task.LeaseUntil > DateTime.UtcNow)
-                return;
-            task.Attempts += 1;
-        }
-
-        if (task.Attempts >= 3)
-        {
-            task.Status = ImageTaskStatus.Failed;
-            task.Error = "Max attempts reached";
-            task.LastUpdated = DateTime.UtcNow;
-            task.LeaseOwner = string.Empty;
-            task.LeaseUntil = DateTime.UtcNow;
-            await _taskRepository.UpdateAsync(task, context.CancellationToken);
-            await _publishEndpoint.Publish(new TaskFailed(Guid.Parse(task.Id),
-                Guid.Parse(task.SessionId), task.Error), context.CancellationToken);
-            TaskMetrics.TaskFailed();
+        var owner = Guid.NewGuid().ToString();
+        var leaseUntil = DateTime.UtcNow.Add(_leaseDuration);
+        var task = await _taskRepository.TryAcquireLeaseAsync(taskId, owner, leaseUntil, context.CancellationToken);
+        if (task == null)
             return;
-        }
-
-        task.Status = ImageTaskStatus.Processing;
-        task.Attempts += 1;
-        task.LastUpdated = DateTime.UtcNow;
-        task.LeaseOwner = Guid.NewGuid().ToString();
-        task.LeaseUntil = DateTime.UtcNow.AddMinutes(5);
-        await _taskRepository.UpdateAsync(task, context.CancellationToken);
 
         TaskMetrics.TaskReceived();
+        TaskMetrics.TaskWaiting((DateTime.UtcNow - task.CreatedAt).TotalSeconds);
 
         var stopwatch = Stopwatch.StartNew();
 
@@ -88,7 +76,7 @@ public class TaskCreatedConsumer : IConsumer<TaskCreated>
             task.ResultFileId = resultFileId;
             task.LastUpdated = DateTime.UtcNow;
             task.LeaseOwner = string.Empty;
-            task.LeaseUntil = DateTime.UtcNow;
+            task.LeaseUntil = default;
             await _taskRepository.UpdateAsync(task, context.CancellationToken);
 
             await _publishEndpoint.Publish(new TaskCompleted(Guid.Parse(task.Id),
@@ -98,18 +86,27 @@ public class TaskCreatedConsumer : IConsumer<TaskCreated>
             stopwatch.Stop();
             TaskMetrics.TaskCompleted(stopwatch.Elapsed.TotalSeconds);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (_errorClassifier.IsFinal(ex))
         {
             task.Status = ImageTaskStatus.Failed;
             task.Error = ex.Message;
             task.LastUpdated = DateTime.UtcNow;
             task.LeaseOwner = string.Empty;
-            task.LeaseUntil = DateTime.UtcNow;
+            task.LeaseUntil = default;
             await _taskRepository.UpdateAsync(task, context.CancellationToken);
             await _publishEndpoint.Publish(new TaskFailed(Guid.Parse(task.Id),
                 Guid.Parse(task.SessionId), ex.Message), context.CancellationToken);
 
             TaskMetrics.TaskFailed();
+        }
+        catch (Exception)
+        {
+            task.LeaseOwner = string.Empty;
+            task.LeaseUntil = default;
+            task.LastUpdated = DateTime.UtcNow;
+            await _taskRepository.UpdateAsync(task, context.CancellationToken);
+            TaskMetrics.TaskRetry();
+            throw;
         }
     }
 }

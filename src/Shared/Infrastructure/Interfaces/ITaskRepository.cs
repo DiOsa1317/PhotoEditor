@@ -11,4 +11,6 @@ public interface ITaskRepository
     Task<PageList<ImageTask>> GetPageAsync(int pageNumber, int pageSize, CancellationToken cancellationToken = default);
     Task<PageList<ImageTask>> GetPageByUserIdAsync(string userId, int pageNumber, int pageSize, CancellationToken cancellationToken = default);
     Task<List<ImageTask>> GetStuckTasksAsync(CancellationToken cancellationToken = default);
+    Task<ImageTask?> TryAcquireLeaseAsync(string id, string owner, DateTime leaseUntil, CancellationToken cancellationToken = default);
+    Task<ImageTask?> TryReclaimStuckTaskAsync(string id, CancellationToken cancellationToken = default);
 }

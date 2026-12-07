@@ -24,7 +24,8 @@
     </ItemGroup>
 
     <ItemGroup>
+        <ProjectReference Include="..\..\src\Shared\Shared.csproj"/>
+        <ProjectReference Include="..\..\src\Worker\Worker.csproj"/>
         <ProjectReference Include="..\..\src\WebApi\WebApi.csproj"/>
     </ItemGroup>
-
 </Project>
