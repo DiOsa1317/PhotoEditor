@@ -311,25 +311,46 @@
         });
     }
 
-    const connection = new signalR.HubConnectionBuilder()
-        .withUrl("/hubs/notifications?sessionId=" + sessionId)
-        .withAutomaticReconnect()
-        .build();
+    let connection;
 
-    connection.on("TaskCompleted", (data) => {
-        setStatus(data.taskId, "Готово", "Completed");
-        showResult(data.taskId);
-    });
-    connection.on("TaskFailed", (data) => {
-        setStatus(data.taskId, "Ошибка: " + data.error, "Failed");
-    });
-    connection.onreconnected(() => setConn("подключено"));
-    connection.onclose(() => setConn("нет связи"));
+    function createNotificationConnection() {
+        const nextConnection = new signalR.HubConnectionBuilder()
+            .withUrl("/hubs/notifications?sessionId=" + encodeURIComponent(sessionId))
+            .withAutomaticReconnect()
+            .build();
+
+        nextConnection.on("TaskCompleted", (data) => {
+            setStatus(data.taskId, "Готово", "Completed");
+            showResult(data.taskId);
+        });
+        nextConnection.on("TaskFailed", (data) => {
+            setStatus(data.taskId, "Ошибка: " + data.error, "Failed");
+        });
+        nextConnection.onreconnected(() => setConn("подключено"));
+        nextConnection.onclose(() => setConn("нет связи"));
+
+        return nextConnection;
+    }
 
     function setConn(text) {
         document.getElementById("conn").textContent = "Уведомления: " + text;
     }
 
+    async function reconnectNotifications() {
+        if (connection) {
+            await connection.stop();
+        }
+
+        connection = createNotificationConnection();
+        try {
+            await connection.start();
+            setConn("подключено");
+        } catch {
+            setConn("нет связи");
+        }
+    }
+
+    connection = createNotificationConnection();
     connection.start().then(() => setConn("подключено")).catch(() => setConn("нет связи"));
 
     const filterSelect = document.getElementById("filter");
@@ -397,10 +418,7 @@
             sessionId = data.sessionId;
             updateAuthUI();
             loadHistory();
-            connection.stop().then(() => {
-                connection.withUrl("/hubs/notifications?sessionId=" + sessionId);
-                connection.start().then(() => setConn("подключено"));
-            });
+            await reconnectNotifications();
         } catch (err) {
             document.getElementById("authStatus").textContent = "Ошибка сети";
         }
@@ -437,16 +455,13 @@
             sessionId = data.sessionId;
             updateAuthUI();
             loadHistory();
-            connection.stop().then(() => {
-                connection.withUrl("/hubs/notifications?sessionId=" + sessionId);
-                connection.start().then(() => setConn("подключено"));
-            });
+            await reconnectNotifications();
         } catch (err) {
             document.getElementById("authStatus").textContent = "Ошибка сети";
         }
     }
 
-    function logout() {
+    async function logout() {
         localStorage.removeItem("authSessionId");
         sessionId = crypto.randomUUID();
         localStorage.setItem("anonSessionId", sessionId);
@@ -455,10 +470,7 @@
         document.getElementById("history").style.display = "none";
         document.getElementById("loadHistoryBtn").textContent = "Показать историю";
         historyVisible = false;
-        connection.stop().then(() => {
-            connection.withUrl("/hubs/notifications?sessionId=" + sessionId);
-            connection.start().then(() => setConn("подключено"));
-        });
+        await reconnectNotifications();
     }
 
     updateAuthUI();
