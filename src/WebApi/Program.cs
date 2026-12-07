@@ -11,6 +11,7 @@ using Shared.Domain;
 using Shared.Infrastructure.Interfaces;
 using Shared.Infrastructure.Mongo;
 using WebApi;
+using WebApi.HealthChecks;
 using LogContext = Serilog.Context.LogContext;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -52,10 +53,21 @@ var mongoDatabase = mongoClient.GetDatabase(builder.Configuration["Mongo:Databas
 
 
 builder.Services.AddSingleton(mongoDatabase);
+builder.Services
+    .AddHealthChecks()
+    .AddCheck<MongoHealthCheck>(
+        "mongodb",
+        tags: ["ready"],
+        timeout: TimeSpan.FromSeconds(5));
 builder.Services.AddSingleton<ITaskRepository, MongoTaskRepository>();
 builder.Services.AddSingleton<IFileStorage, MongoFileStorage>();
 builder.Services.AddMassTransit(x =>
 {
+    x.ConfigureHealthCheckOptions(options =>
+    {
+        options.Name = "rabbitmq";
+        options.Tags.Add("ready");
+    });
     x.UsingRabbitMq((_, cfg) =>
     {
         cfg.Host(builder.Configuration["RabbitMq:Host"] ?? "localhost", host =>

@@ -70,6 +70,10 @@ curl -H "Authorization: Bearer <sessionId>" http://localhost:5064/tasks/<taskId>
 Загрузка принимает JPEG, PNG или WebP размером не более 10 MiB.
 Для просмотра задачи и скачивания результата требуется передать её sessionId в заголовке `Authorization: Bearer`. Для задач пользователя это sessionId авторизованного пользователя; для анонимных задач — анонимный sessionId, возвращённый при создании задачи.
 
+### Проверки состояния WebAPI
+- `GET /health` — liveness, сообщает, что WebAPI запущен.
+- `GET /ready` — readiness, возвращает `503`, если недоступны MongoDB или RabbitMQ.
+
 ### Сборка и тесты
 ```bash
 dotnet build PhotoEditor.sln
