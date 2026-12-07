@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Net.Http.Headers;
 using MassTransit;
 using Microsoft.AspNetCore.Mvc;
@@ -42,9 +43,12 @@ public class TasksController : ControllerBase
     [HttpPost]
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(MaxRequestSizeBytes)]
+    [ProducesResponseType(typeof(TaskResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
     public async Task<ActionResult<TaskResponse>> Create(
-        IFormFile file,
-        [FromForm] string filter,
+        [Required] IFormFile file,
+        [FromForm, Required] string filter,
         [FromForm] double blurRadius = 0,
         [FromForm] string sessionId = "anonymous",
         [FromHeader(Name = "Authorization")] string? authorization = null)
