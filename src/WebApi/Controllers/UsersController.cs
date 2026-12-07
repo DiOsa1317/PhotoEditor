@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
 using Shared.Domain;
 using Shared.Infrastructure.Interfaces;
 using WebApi.Models;
@@ -9,10 +10,16 @@ namespace WebApi.Controllers;
 [ApiController]
 public class UsersController : Controller
 {
-    public UsersController(IUserRepository userStorage, ISessionRepository sessionStorage)
+    private readonly IPasswordHasher<User> _passwordHasher;
+
+    public UsersController(
+        IUserRepository userStorage,
+        ISessionRepository sessionStorage,
+        IPasswordHasher<User> passwordHasher)
     {
         UserStorage = userStorage;
         SessionStorage = sessionStorage;
+        _passwordHasher = passwordHasher;
     }
 
     public IUserRepository UserStorage { get; }
@@ -43,10 +50,9 @@ public class UsersController : Controller
     [Produces("application/json", "application/xml")]
     public ActionResult RegisterUser([FromBody] CredentialsDto dto)
     {
-        // прокидываю в слой бизнес логики в будущем
-        // и формирую там сущность с хешем пароля, но пока что здесь
-
-        var user = new User(dto.Login, Guid.NewGuid().ToString(), "hash", DateTime.UtcNow);
+        var user = new User(dto.Login, Guid.NewGuid().ToString(), string.Empty, DateTime.UtcNow);
+        var passwordHash = _passwordHasher.HashPassword(user, dto.Password);
+        user = new User(user.Login, user.Id, passwordHash, user.CreatedAt);
 
         if (!UserStorage.PostUser(user))
             return Conflict(new { error = "Пользователь с таким логином уже существует." });
@@ -59,6 +65,9 @@ public class UsersController : Controller
     {
         var user = UserStorage.GetUserByLogin(dto.Login);
         if (user == null) return BadRequest();
+        var passwordVerification = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, dto.Password);
+        if (passwordVerification == PasswordVerificationResult.Failed) return BadRequest();
+
         var sessionId = Guid.NewGuid().ToString();
         if (!SessionStorage.PostSession(sessionId, user))
             return BadRequest();

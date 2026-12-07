@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
 using Shared.Domain;
@@ -18,7 +19,10 @@ public class UsersControllerTests
     {
         _userRepository = new Mock<IUserRepository>();
         _sessionRepository = new Mock<ISessionRepository>();
-        _controller = new UsersController(_userRepository.Object, _sessionRepository.Object);
+        _controller = new UsersController(
+            _userRepository.Object,
+            _sessionRepository.Object,
+            new PasswordHasher<User>());
     }
 
     [TearDown]
@@ -72,7 +76,10 @@ public class UsersControllerTests
             Assert.That(storedUser, Is.Not.Null);
             Assert.That(storedUser!.Login, Is.EqualTo("new-user"));
             Assert.That(Guid.TryParse(storedUser.Id, out _), Is.True);
-            Assert.That(storedUser.PasswordHash, Is.EqualTo("hash"));
+            Assert.That(storedUser.PasswordHash, Is.Not.EqualTo("password123"));
+            Assert.That(
+                new PasswordHasher<User>().VerifyHashedPassword(storedUser, storedUser.PasswordHash, "password123"),
+                Is.EqualTo(PasswordVerificationResult.Success));
         });
         _userRepository.Verify(repository => repository.PostUser(It.IsAny<User>()), Times.Once);
     }
@@ -94,6 +101,20 @@ public class UsersControllerTests
         _userRepository.Setup(repository => repository.GetUserByLogin("missing")).Returns((User?)null);
 
         var result = _controller.LoginUser(new CredentialsDto("missing", "password123"));
+
+        Assert.That(result.Result, Is.InstanceOf<BadRequestResult>());
+        _sessionRepository.Verify(
+            repository => repository.PostSession(It.IsAny<string>(), It.IsAny<User>()),
+            Times.Never);
+    }
+
+    [Test]
+    public void LoginUser_ReturnsBadRequest_WhenPasswordIsIncorrect()
+    {
+        var user = CreateUser();
+        _userRepository.Setup(repository => repository.GetUserByLogin(user.Login)).Returns(user);
+
+        var result = _controller.LoginUser(new CredentialsDto(user.Login, "wrong-password"));
 
         Assert.That(result.Result, Is.InstanceOf<BadRequestResult>());
         _sessionRepository.Verify(
@@ -140,6 +161,10 @@ public class UsersControllerTests
         Assert.That(result.Result, Is.InstanceOf<BadRequestResult>());
     }
 
-    private static User CreateUser() =>
-        new("existing-user", Guid.NewGuid().ToString(), "hash", DateTime.UtcNow);
+    private static User CreateUser()
+    {
+        var user = new User("existing-user", Guid.NewGuid().ToString(), string.Empty, DateTime.UtcNow);
+        var passwordHash = new PasswordHasher<User>().HashPassword(user, "password123");
+        return new User(user.Login, user.Id, passwordHash, user.CreatedAt);
+    }
 }

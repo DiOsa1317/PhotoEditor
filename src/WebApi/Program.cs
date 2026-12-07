@@ -1,11 +1,13 @@
 using MassTransit;
 using MongoDB.Driver;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.OpenApi.Models;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Prometheus;
 using Serilog;
 using Serilog.Formatting.Compact;
+using Shared.Domain;
 using Shared.Infrastructure.Interfaces;
 using Shared.Infrastructure.Mongo;
 using WebApi;
@@ -76,6 +78,7 @@ builder.Services.AddOpenTelemetry()
 
 builder.Services.AddSingleton<IUserRepository, MongoUserRepository>();
 builder.Services.AddSingleton<ISessionRepository, MongoSessionRepository>();
+builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
 
 var app = builder.Build();
 app.UseExceptionHandler();
