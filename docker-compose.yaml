@@ -98,6 +98,8 @@ services:
       GF_USERS_ALLOW_SIGN_UP: "false"
     volumes:
       - ./observability/grafana/provisioning/datasources/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+      - ./observability/grafana/provisioning/dashboards/dashboards.yml:/etc/grafana/provisioning/dashboards/dashboards.yml:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       - prometheus
       - elasticsearch
@@ -109,7 +111,7 @@ services:
       dockerfile: WebApi/Dockerfile
     container_name: pixelqueue-webapi
     ports:
-      - "5000:80"
+      - "${WEBAPI_PORT:-5000}:80"
     environment:
       Mongo:ConnectionString: mongodb://mongodb:27017
       Mongo:Database: pixelqueue
