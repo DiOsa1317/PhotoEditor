@@ -1,4 +1,6 @@
 using MassTransit;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using OpenTelemetry.Resources;
@@ -10,6 +12,8 @@ using Shared.Infrastructure.Interfaces;
 using Shared.Infrastructure.Mongo;
 using Worker.Infrastructure.BackgroundServices;
 using Worker.Infrastructure.Consumers;
+using Worker.Infrastructure.Errors;
+using Worker.Infrastructure.Health;
 using Worker.Infrastructure.Interfaces;
 using Worker.Infrastructure.Magick;
 
@@ -30,6 +34,7 @@ builder.Services.AddSingleton<IMongoDatabase>(_ =>
 builder.Services.AddSingleton<ITaskRepository, MongoTaskRepository>();
 builder.Services.AddSingleton<IFileStorage, MongoFileStorage>();
 builder.Services.AddSingleton<IImageProcessor, MagickImageProcessor>();
+builder.Services.AddSingleton<ErrorClassifier>();
 
 builder.Services.AddHostedService<LeaseRecoveryService>();
 
@@ -38,10 +43,13 @@ var rabbitPort = int.Parse(builder.Configuration["RabbitMq:Port"] ?? "5672");
 var rabbitUser = builder.Configuration["RabbitMq:Username"] ?? "guest";
 var rabbitPass = builder.Configuration["RabbitMq:Password"] ?? "guest";
 
+var retryCount = builder.Configuration.GetValue("Worker:RetryCount", 3);
+var retryIntervalSeconds = builder.Configuration.GetValue("Worker:RetryIntervalSeconds", 5);
+
 builder.Services.AddMassTransit(x =>
 {
-    x.AddConsumer<TaskCreatedConsumer>(cfg =>
-        { cfg.UseMessageRetry(r => r.Interval(3, TimeSpan.FromSeconds(5))); });
+    x.AddConsumer<TaskCreatedConsumer>();
+    x.AddConsumer<TaskCreatedFaultConsumer>();
     x.UsingRabbitMq((context, cfg) =>
     {
         cfg.Host(new Uri($"rabbitmq://{rabbitHost}:{rabbitPort}"), h =>
@@ -49,7 +57,18 @@ builder.Services.AddMassTransit(x =>
             h.Username(rabbitUser);
             h.Password(rabbitPass);
         });
-        cfg.ConfigureEndpoints(context);
+        cfg.ReceiveEndpoint("task-created", e =>
+        {
+            e.ConfigureConsumer<TaskCreatedConsumer>(context);
+            e.UseMessageRetry(r => r.Interval(retryCount,
+                TimeSpan.FromSeconds(retryIntervalSeconds)));
+            e.PublishFaults = true;
+            e.ConfigureDefaultErrorTransport();
+        });
+        cfg.ReceiveEndpoint("task-created-fault", e =>
+        {
+            e.ConfigureConsumer<TaskCreatedFaultConsumer>(context);
+        });
     });
 });
 
@@ -66,21 +85,18 @@ var app = builder.Build();
 app.UseSerilogRequestLogging();
 app.UseHttpMetrics();
 
-app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "worker" }));
-
-app.MapGet("/ready", async (IMongoDatabase db) =>
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false});
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
 {
-    try
+    Predicate = check => check.Tags.Contains("ready"),
+    ResultStatusCodes =
     {
-        await db.RunCommandAsync((Command<BsonDocument>)"{ping:1}");
-        return Results.Ok(new { status = "ready" });
-    }
-    catch
-    {
-        return Results.StatusCode(503);
+        [HealthStatus.Degraded] = StatusCodes.Status503ServiceUnavailable,
+        [HealthStatus.Unhealthy] = StatusCodes.Status503ServiceUnavailable
     }
 });
 
+app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "worker" }));
 app.MapGet("/", () => "PixelQueue worker");
 app.MapMetrics();
 

@@ -64,4 +64,40 @@ public class MongoTaskRepository : ITaskRepository
         );
         return await _tasks.Find(filter).ToListAsync(cancellationToken);
     }
+
+    public async Task<ImageTask?> TryAcquireLeaseAsync(string id, string owner, DateTime leaseUntil, CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+        var filter = Builders<ImageTask>.Filter.Eq(t => t.Id, id) &
+                     Builders<ImageTask>.Filter.Ne(t => t.Status, ImageTaskStatus.Completed) &
+                     Builders<ImageTask>.Filter.Ne(t => t.Status, ImageTaskStatus.Failed) &
+                     Builders<ImageTask>.Filter.Lt(t => t.LeaseUntil, now);
+        var update = Builders<ImageTask>.Update
+            .Set(t => t.Status, ImageTaskStatus.Processing)
+            .Inc(t => t.Attempts, 1)
+            .Set(t => t.LeaseOwner, owner)
+            .Set(t => t.LeaseUntil, leaseUntil)
+            .Set(t => t.LastUpdated, now);
+        return await _tasks.FindOneAndUpdateAsync(
+            filter, update,
+            new FindOneAndUpdateOptions<ImageTask> { ReturnDocument = ReturnDocument.After },
+            cancellationToken);
+    }
+
+    public async Task<ImageTask?> TryReclaimStuckTaskAsync(string id, CancellationToken cancellationToken = default)
+    {
+        var filter = Builders<ImageTask>.Filter.Eq(t => t.Id, id) &
+                     Builders<ImageTask>.Filter.Eq(t => t.Status, ImageTaskStatus.Processing) &
+                     Builders<ImageTask>.Filter.Lt(t => t.LeaseUntil, DateTime.UtcNow);
+        var update = Builders<ImageTask>.Update
+            .Set(t => t.Status, ImageTaskStatus.Pending)
+            .Set(t => t.LeaseOwner, string.Empty)
+            .Set(t => t.LeaseUntil, default)
+            .Set(t => t.LastUpdated, DateTime.UtcNow);
+
+        return await _tasks.FindOneAndUpdateAsync(
+            filter, update,
+            new FindOneAndUpdateOptions<ImageTask> { ReturnDocument = ReturnDocument.After },
+            cancellationToken);
+    }
 }
