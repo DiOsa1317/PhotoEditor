@@ -163,28 +163,58 @@ public class TasksController : ControllerBase
     }
 
     [HttpGet("{id}")]
-    public async Task<ActionResult<TaskResponse>> Get(string id)
+    public async Task<ActionResult<TaskResponse>> Get(
+        string id,
+        [FromHeader(Name = "Authorization")] string? authorization = null)
     {
         if (string.IsNullOrWhiteSpace(id))
             return NotFound(new { error = BadTaskIdText });
+        if (!TryGetBearerToken(authorization, out var bearerToken))
+            return Unauthorized(new { error = "Требуется авторизация" });
+
         var task = await _taskRepository.FindByIdAsync(id);
-        if (task is null)
+        if (task is null || !CanAccessTask(task, bearerToken))
             return NotFound(new { error = TaskNotFoundText });
         return Ok(new TaskResponse(task.Id, task.SessionId, task.Status, task.SourceFileId));
     }
 
     [HttpGet("{id}/result")]
-    public async Task<IActionResult> GetResult(string id)
+    public async Task<IActionResult> GetResult(
+        string id,
+        [FromHeader(Name = "Authorization")] string? authorization = null)
     {
         if (string.IsNullOrWhiteSpace(id))
             return NotFound(new { error = BadTaskIdText });
+        if (!TryGetBearerToken(authorization, out var bearerToken))
+            return Unauthorized(new { error = "Требуется авторизация" });
+
         var task = await _taskRepository.FindByIdAsync(id);
-        if (task is null)
+        if (task is null || !CanAccessTask(task, bearerToken))
             return NotFound(new { error = TaskNotFoundText });
         if (task.Status != ImageTaskStatus.Completed)
             return Conflict(new { error = ResultNotFound });
         var resultStream = await _fileStorage.GetAsync(task.ResultFileId);
         return File(resultStream, "image/png", $"{task.Id}.png");
+    }
+
+    private bool CanAccessTask(ImageTask task, string bearerToken)
+    {
+        var user = _sessionRepository.GetUserBySessionId(bearerToken);
+        return user is null
+            ? string.Equals(task.SessionId, bearerToken, StringComparison.Ordinal)
+            : string.Equals(task.UserId, user.Id, StringComparison.Ordinal);
+    }
+
+    private static bool TryGetBearerToken(string? authorization, out string bearerToken)
+    {
+        bearerToken = string.Empty;
+        if (!AuthenticationHeaderValue.TryParse(authorization, out var authHeader) ||
+            !string.Equals(authHeader.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase) ||
+            string.IsNullOrWhiteSpace(authHeader.Parameter))
+            return false;
+
+        bearerToken = authHeader.Parameter;
+        return true;
     }
 
     public class TaskResponse(string id, string sessionId, ImageTaskStatus status, string sourceFileId)
