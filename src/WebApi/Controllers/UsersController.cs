@@ -56,7 +56,10 @@ public class UsersController : Controller
 
         if (!UserStorage.PostUser(user))
             return Conflict(new { error = "Пользователь с таким логином уже существует." });
-        return Created();
+        return CreatedAtAction(
+            nameof(GetUserBYId),
+            new { userId = user.Id },
+            new UserDto(user.Login, user.Id));
     }
 
     [HttpPost("/login")]

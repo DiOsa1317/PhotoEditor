@@ -58,7 +58,7 @@ public class UserStorageTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(registration, Is.InstanceOf<CreatedResult>());
+            Assert.That(registration, Is.InstanceOf<CreatedAtActionResult>());
             Assert.That(duplicateRegistration, Is.InstanceOf<ConflictObjectResult>());
             Assert.That(login.Result, Is.InstanceOf<OkObjectResult>());
             Assert.That(session, Is.Not.Null);

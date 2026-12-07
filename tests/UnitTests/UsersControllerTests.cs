@@ -72,7 +72,7 @@ public class UsersControllerTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(result, Is.InstanceOf<CreatedResult>());
+            Assert.That(result, Is.InstanceOf<CreatedAtActionResult>());
             Assert.That(storedUser, Is.Not.Null);
             Assert.That(storedUser!.Login, Is.EqualTo("new-user"));
             Assert.That(Guid.TryParse(storedUser.Id, out _), Is.True);
