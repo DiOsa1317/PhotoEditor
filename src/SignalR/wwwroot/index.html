@@ -207,14 +207,19 @@
     }
 
     const taskRows = {};
+    const taskSessions = {};
 
-    function addTaskRow(taskId, filter) {
+    function addTaskRow(taskId, filter, taskSessionId, authenticatedTask) {
         const row = document.createElement("div");
         row.className = "task";
         row.innerHTML = '<div></div><div class="status"></div><div class="result"></div>';
         row.children[0].textContent = "Задача " + taskId.slice(0, 8) + " · " + filter;
         document.getElementById("tasks").prepend(row);
         taskRows[taskId] = row;
+        taskSessions[taskId] = {
+            sessionId: authenticatedTask ? null : taskSessionId,
+            authenticated: authenticatedTask
+        };
         setStatus(taskId, "В очереди…", "Pending");
     }
 
@@ -225,15 +230,14 @@
         el.className = "status " + (cls || "");
     }
 
-    async function showResult(taskId) {
+    async function addResultToBox(taskId, taskSessionId, box) {
+        if (!taskSessionId) return false;
         const API = await apiUrl;
-        const response = await fetch(API + "/tasks/" + taskId + "/result");
-        if (!response.ok) {
-            setStatus(taskId, "Не удалось скачать результат", "Failed");
-            return;
-        }
+        const response = await fetch(API + "/tasks/" + taskId + "/result", {
+            headers: {"Authorization": "Bearer " + taskSessionId}
+        });
+        if (!response.ok) return false;
         const url = URL.createObjectURL(await response.blob());
-        const box = taskRows[taskId].querySelector(".result");
         const img = document.createElement("img");
         img.src = url;
         const link = document.createElement("a");
@@ -241,6 +245,18 @@
         link.download = taskId + ".png";
         link.textContent = "Скачать";
         box.append(img, document.createElement("br"), link);
+        return true;
+    }
+
+    async function showResult(taskId) {
+        const box = taskRows[taskId]?.querySelector(".result");
+        const taskSession = taskSessions[taskId];
+        const bearerToken = taskSession?.authenticated
+            ? localStorage.getItem("authSessionId")
+            : taskSession?.sessionId;
+        if (!box || !await addResultToBox(taskId, bearerToken, box)) {
+            setStatus(taskId, "Не удалось скачать результат", "Failed");
+        }
     }
 
     let historyVisible = false;
@@ -289,13 +305,7 @@
             st.className = "status " + (t.status === 2 ? "Completed" : "");
             if (t.status === 2) {
                 const box = row.querySelector(".result");
-                const img = document.createElement("img");
-                img.src = API + "/tasks/" + t.id + "/result";
-                const link = document.createElement("a");
-                link.href = API + "/tasks/" + t.id + "/result";
-                link.download = t.id + ".png";
-                link.textContent = "Скачать";
-                box.append(img, document.createElement("br"), link);
+                addResultToBox(t.id, localStorage.getItem("authSessionId"), box);
             }
             container.append(row);
         });
@@ -474,7 +484,7 @@
                 alert(data.error || "Ошибка при отправке");
                 return;
             }
-            addTaskRow(data.id, filterSelect.value);
+            addTaskRow(data.id, filterSelect.value, data.sessionId, !!authSid);
         } catch (err) {
             alert("Не удалось связаться с WebApi. Он запущен?");
         }

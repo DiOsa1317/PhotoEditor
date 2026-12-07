@@ -61,13 +61,18 @@ curl -X POST http://localhost:5064/tasks \
   -F "blurRadius=0"
 
 # Проверить статус (должен стать Completed)
-curl http://localhost:5064/tasks/<taskId>
+curl -H "Authorization: Bearer <sessionId>" http://localhost:5064/tasks/<taskId>
 
 # Скачать результат
-curl http://localhost:5064/tasks/<taskId>/result -o result.png
+curl -H "Authorization: Bearer <sessionId>" http://localhost:5064/tasks/<taskId>/result -o result.png
 ```
 Регистрация принимает логин длиной 3–32 символа и пароль 8–128 символов.
 Загрузка принимает JPEG, PNG или WebP размером не более 10 MiB.
+Для просмотра задачи и скачивания результата требуется передать её sessionId в заголовке `Authorization: Bearer`. Для задач пользователя это sessionId авторизованного пользователя; для анонимных задач — анонимный sessionId, возвращённый при создании задачи.
+
+### Проверки состояния WebAPI
+- `GET /health` — liveness, сообщает, что WebAPI запущен.
+- `GET /ready` — readiness, возвращает `503`, если недоступны MongoDB или RabbitMQ.
 
 ### Сборка и тесты
 ```bash

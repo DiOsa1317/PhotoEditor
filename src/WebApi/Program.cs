@@ -1,14 +1,17 @@
 using MassTransit;
 using MongoDB.Driver;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.OpenApi.Models;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Prometheus;
 using Serilog;
 using Serilog.Formatting.Compact;
+using Shared.Domain;
 using Shared.Infrastructure.Interfaces;
 using Shared.Infrastructure.Mongo;
 using WebApi;
+using WebApi.HealthChecks;
 using LogContext = Serilog.Context.LogContext;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -50,10 +53,21 @@ var mongoDatabase = mongoClient.GetDatabase(builder.Configuration["Mongo:Databas
 
 
 builder.Services.AddSingleton(mongoDatabase);
+builder.Services
+    .AddHealthChecks()
+    .AddCheck<MongoHealthCheck>(
+        "mongodb",
+        tags: ["ready"],
+        timeout: TimeSpan.FromSeconds(5));
 builder.Services.AddSingleton<ITaskRepository, MongoTaskRepository>();
 builder.Services.AddSingleton<IFileStorage, MongoFileStorage>();
 builder.Services.AddMassTransit(x =>
 {
+    x.ConfigureHealthCheckOptions(options =>
+    {
+        options.Name = "rabbitmq";
+        options.Tags.Add("ready");
+    });
     x.UsingRabbitMq((_, cfg) =>
     {
         cfg.Host(builder.Configuration["RabbitMq:Host"] ?? "localhost", host =>
@@ -76,6 +90,7 @@ builder.Services.AddOpenTelemetry()
 
 builder.Services.AddSingleton<IUserRepository, MongoUserRepository>();
 builder.Services.AddSingleton<ISessionRepository, MongoSessionRepository>();
+builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
 
 var app = builder.Build();
 app.UseExceptionHandler();
@@ -115,3 +130,5 @@ app.MapControllers();
 app.MapMetrics();
 
 app.Run();
+
+public partial class Program { }
