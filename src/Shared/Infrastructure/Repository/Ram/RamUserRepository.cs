@@ -24,7 +24,7 @@ public class RamUserRepository : IUserRepository
 
     public bool PostUser(User user)
     {
-        if (GetUserById(user.Id) != null)
+        if (GetUserById(user.Id) != null || GetUserByLogin(user.Login) != null)
             return false;
         Storage[user.Id] = user;
         return true;
