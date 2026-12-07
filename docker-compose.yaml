@@ -166,7 +166,7 @@ services:
       RabbitMq:Password: guest
       Elasticsearch:Url: http://elasticsearch:9200
       OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
-      Api:BaseUrl: http://localhost:5000
+      Api:BaseUrl: http://localhost:${WEBAPI_PORT:-5000}
     depends_on:
       rabbitmq:
         condition: service_healthy

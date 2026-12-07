@@ -75,6 +75,18 @@ dotnet build PhotoEditor.sln
 dotnet test
 ```
 
+## Полный стек с телеметрией (Docker Compose)
+
+Чтобы запустить сервисы вместе с Prometheus, Grafana, Jaeger и ELK:
+
+```bash
+test -f .env || cp .env.example .env
+docker compose up -d --build
+docker compose ps
+```
+
+Если локальный порт `5000` занят, поменяй `WEBAPI_PORT` в `.env`, например на `5002`. Адреса сервисов и инструкция проверки метрик, логов и трасс приведены в [документации по телеметрии](docs/telemetry.md).
+
 ## Переменные окружения
 | Переменная | По умолчанию |
 |------------|--------------|
