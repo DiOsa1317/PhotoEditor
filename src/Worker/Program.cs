@@ -4,6 +4,9 @@ using MongoDB.Driver;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Prometheus;
+using Elastic.Ingest.Elasticsearch;
+using Elastic.Ingest.Elasticsearch.DataStreams;
+using Elastic.Serilog.Sinks;
 using Serilog;
 using Serilog.Formatting.Compact;
 using Shared.Infrastructure.Interfaces;
@@ -14,9 +17,23 @@ using Worker.Infrastructure.Interfaces;
 using Worker.Infrastructure.Magick;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Host.UseSerilog((_, cfg) => cfg
-    .Enrich.FromLogContext()
-    .WriteTo.Console(new CompactJsonFormatter()));
+var elasticsearchUrl = builder.Configuration["Elasticsearch:Url"];
+
+builder.Host.UseSerilog((_, cfg) =>
+{
+    var loggerConfiguration = cfg
+        .Enrich.FromLogContext()
+        .WriteTo.Console(new CompactJsonFormatter());
+
+    if (Uri.TryCreate(elasticsearchUrl, UriKind.Absolute, out var elasticsearchUri))
+    {
+        loggerConfiguration.WriteTo.Elasticsearch(new[] { elasticsearchUri }, options =>
+        {
+            options.DataStream = new DataStreamName("logs", "pixelqueue", "local");
+            options.BootstrapMethod = BootstrapMethod.Silent;
+        });
+    }
+});
 
 var mongoConn = builder.Configuration["Mongo:ConnectionString"] ?? "mongodb://localhost:27017";
 var mongoDb = builder.Configuration["Mongo:Database"] ?? "pixelqueue";

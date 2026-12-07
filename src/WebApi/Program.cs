@@ -4,6 +4,9 @@ using Microsoft.OpenApi.Models;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Prometheus;
+using Elastic.Ingest.Elasticsearch;
+using Elastic.Ingest.Elasticsearch.DataStreams;
+using Elastic.Serilog.Sinks;
 using Serilog;
 using Serilog.Formatting.Compact;
 using Shared.Infrastructure.Interfaces;
@@ -12,9 +15,23 @@ using WebApi;
 using LogContext = Serilog.Context.LogContext;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Host.UseSerilog((_, cfg) => cfg
-    .Enrich.FromLogContext()
-    .WriteTo.Console(new CompactJsonFormatter()));
+var elasticsearchUrl = builder.Configuration["Elasticsearch:Url"];
+
+builder.Host.UseSerilog((_, cfg) =>
+{
+    var loggerConfiguration = cfg
+        .Enrich.FromLogContext()
+        .WriteTo.Console(new CompactJsonFormatter());
+
+    if (Uri.TryCreate(elasticsearchUrl, UriKind.Absolute, out var elasticsearchUri))
+    {
+        loggerConfiguration.WriteTo.Elasticsearch(new[] { elasticsearchUri }, options =>
+        {
+            options.DataStream = new DataStreamName("logs", "pixelqueue", "local");
+            options.BootstrapMethod = BootstrapMethod.Silent;
+        });
+    }
+});
 
 builder.Services.AddProblemDetails(options =>
 {

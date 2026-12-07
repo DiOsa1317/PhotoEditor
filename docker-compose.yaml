@@ -1,9 +1,9 @@
-﻿services:
+services:
   mongodb:
-    image: mongo:latest
+    image: mongo:7.0.48
     container_name: pixelqueue-mongodb
     ports:
-      - "27017:27017"
+      - "27018:27017"
     volumes:
       - mongodb_data:/data/db
     healthcheck:
@@ -16,8 +16,8 @@
     image: rabbitmq:3-management
     container_name: pixelqueue-rabbitmq
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "5673:5672"
+      - "15673:15672"
     environment:
       RABBITMQ_DEFAULT_USER: guest
       RABBITMQ_DEFAULT_PASS: guest
@@ -26,6 +26,82 @@
       interval: 10s
       timeout: 5s
       retries: 5
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.0
+    container_name: pixelqueue-elasticsearch
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms1g -Xmx1g"
+    ports:
+      - "9201:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9200/_cluster/health >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 40s
+
+  logstash:
+    image: docker.elastic.co/logstash/logstash:8.17.0
+    container_name: pixelqueue-logstash
+    ports:
+      - "5044:5044"
+    volumes:
+      - ./observability/logstash/pipeline:/usr/share/logstash/pipeline:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.17.0
+    container_name: pixelqueue-kibana
+    ports:
+      - "5601:5601"
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+
+  jaeger:
+    image: jaegertracing/jaeger:2.3.0
+    container_name: pixelqueue-jaeger
+    command:
+      - --set
+      - receivers.otlp.protocols.http.endpoint=0.0.0.0:4318
+      - --set
+      - receivers.otlp.protocols.grpc.endpoint=0.0.0.0:4317
+    ports:
+      - "16687:16686"
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: pixelqueue-prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: pixelqueue-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./observability/grafana/provisioning/datasources/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
+    depends_on:
+      - prometheus
+      - elasticsearch
+      - jaeger
 
   webapi:
     build:
@@ -40,6 +116,8 @@
       RabbitMq:Host: rabbitmq
       RabbitMq:Username: guest
       RabbitMq:Password: guest
+      Elasticsearch:Url: http://elasticsearch:9200
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
       ASPNETCORE_ENVIRONMENT: Development
       Cors:Origins: http://localhost:5001
     depends_on:
@@ -47,22 +125,30 @@
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
 
   worker:
     build:
       context: ./src
       dockerfile: Worker/Dockerfile
     container_name: pixelqueue-worker
+    ports:
+      - "5209:80"
     environment:
       Mongo:ConnectionString: mongodb://mongodb:27017
       Mongo:Database: pixelqueue
       RabbitMq:Host: rabbitmq
       RabbitMq:Username: guest
       RabbitMq:Password: guest
+      Elasticsearch:Url: http://elasticsearch:9200
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
     depends_on:
       mongodb:
         condition: service_healthy
       rabbitmq:
+        condition: service_healthy
+      elasticsearch:
         condition: service_healthy
 
   signalr:
@@ -76,9 +162,13 @@
       RabbitMq:Host: rabbitmq
       RabbitMq:Username: guest
       RabbitMq:Password: guest
+      Elasticsearch:Url: http://elasticsearch:9200
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
       Api:BaseUrl: http://localhost:5000
     depends_on:
       rabbitmq:
+        condition: service_healthy
+      elasticsearch:
         condition: service_healthy
 
 volumes:
