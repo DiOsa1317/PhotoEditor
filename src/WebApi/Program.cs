@@ -5,7 +5,11 @@ using Microsoft.OpenApi.Models;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Prometheus;
+using Elastic.Ingest.Elasticsearch;
+using Elastic.Ingest.Elasticsearch.DataStreams;
+using Elastic.Serilog.Sinks;
 using Serilog;
+using Serilog.Events;
 using Serilog.Formatting.Compact;
 using Shared.Domain;
 using Shared.Infrastructure.Interfaces;
@@ -15,9 +19,30 @@ using WebApi.HealthChecks;
 using LogContext = Serilog.Context.LogContext;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Host.UseSerilog((_, cfg) => cfg
-    .Enrich.FromLogContext()
-    .WriteTo.Console(new CompactJsonFormatter()));
+var elasticsearchUrl = builder.Configuration["Elasticsearch:Url"];
+
+builder.Host.UseSerilog((_, cfg) =>
+{
+    cfg.MinimumLevel.Override(
+        "Microsoft.AspNetCore.Hosting.Diagnostics",
+        LogEventLevel.Warning);
+    cfg.MinimumLevel.Override(
+        "Microsoft.AspNetCore.Routing.EndpointMiddleware",
+        LogEventLevel.Warning);
+
+    var loggerConfiguration = cfg
+        .Enrich.FromLogContext()
+        .WriteTo.Console(new CompactJsonFormatter());
+
+    if (Uri.TryCreate(elasticsearchUrl, UriKind.Absolute, out var elasticsearchUri))
+    {
+        loggerConfiguration.WriteTo.Elasticsearch(new[] { elasticsearchUri }, options =>
+        {
+            options.DataStream = new DataStreamName("logs", "pixelqueue", "local");
+            options.BootstrapMethod = BootstrapMethod.Silent;
+        });
+    }
+});
 
 builder.Services.AddProblemDetails(options =>
 {
@@ -105,7 +130,19 @@ app.Use(async (context, next) =>
         await next();
     }
 });
-app.UseSerilogRequestLogging();
+app.UseSerilogRequestLogging(options =>
+{
+    options.GetLevel = (context, _, exception) =>
+    {
+        if (context.Request.Path.StartsWithSegments("/metrics"))
+            return LogEventLevel.Verbose;
+
+        if (exception != null || context.Response.StatusCode >= 500)
+            return LogEventLevel.Error;
+
+        return LogEventLevel.Information;
+    };
+});
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
