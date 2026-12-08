@@ -1,0 +1,246 @@
+name: PixelQueue CI/CD
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_VERSION: '8.0.x'
+  SOLUTION_FILE: 'PhotoEditor.sln'
+  MIN_COVERAGE_PERCENT: '60'
+
+jobs:
+  lint:
+    name: Lint & Static Analysis
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore dependencies
+        run: dotnet restore ${{ env.SOLUTION_FILE }}
+
+      - name: Check code formatting (dotnet format)
+        run: dotnet format ${{ env.SOLUTION_FILE }} --verbosity diagnostic
+
+      - name: Build with Roslyn analyzers
+        run: >
+          dotnet build ${{ env.SOLUTION_FILE }}
+          --configuration Release
+          --no-restore
+          -p:EnableNETAnalyzers=true
+          -p:EnforceCodeStyleInBuild=true
+
+      - name: Check vulnerable NuGet packages
+        run: dotnet list ${{ env.SOLUTION_FILE }} package --vulnerable --include-transitive
+
+      - name: Validate Kubernetes manifests (kubeconform)
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          ./kubeconform -summary -ignore-missing-schemas Deploy/
+
+  test:
+    name: Build & Test (Coverage >= 60%)
+    runs-on: ubuntu-latest
+
+    services:
+      mongodb:
+        image: mongo:latest
+        ports:
+          - 27017:27017
+      rabbitmq:
+        image: rabbitmq:3-management
+        ports:
+          - 5672:5672
+          - 15672:15672
+
+    env:
+      Mongo__ConnectionString: mongodb://localhost:27017
+      Mongo__Database: pixelqueue
+      RabbitMq__Host: localhost
+      RabbitMq__Username: guest
+      RabbitMq__Password: guest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Wait for MongoDB and RabbitMQ
+        run: |
+          for port in 27017 5672; do
+            echo "Waiting for localhost:$port..."
+            for i in $(seq 1 30); do
+              if nc -z localhost $port; then
+                echo "Port $port is ready!"
+                break
+              fi
+              sleep 2
+            done
+          done
+
+      - name: Restore dependencies
+        run: dotnet restore ${{ env.SOLUTION_FILE }}
+
+      - name: Build
+        run: dotnet build ${{ env.SOLUTION_FILE }} --configuration Release --no-restore
+
+      - name: Run Tests with Coverage
+        run: >
+          dotnet test ${{ env.SOLUTION_FILE }}
+          --configuration Release
+          --no-build
+          --collect:"XPlat Code Coverage"
+          --results-directory ./TestResults
+          --logger "trx;LogFileName=test-results.trx"
+
+      - name: Generate Coverage Report & Check Threshold
+        run: |
+          dotnet tool install -g dotnet-reportgenerator-globaltool
+          reportgenerator \
+            -reports:"./TestResults/**/coverage.cobertura.xml" \
+            -targetdir:"./CoverageReport" \
+            -reporttypes:"Html;MarkdownSummaryGithub;Cobertura"
+
+          cat ./CoverageReport/SummaryGithub.md >> $GITHUB_STEP_SUMMARY
+
+          python3 - << 'EOF'
+          import os, sys, xml.etree.ElementTree as ET
+          min_cov = float(os.environ["MIN_COVERAGE_PERCENT"])
+          tree = ET.parse("./CoverageReport/Cobertura.xml")
+          line_rate = float(tree.getroot().attrib["line-rate"]) * 100
+          print(f"Total line coverage: {line_rate:.2f}% (minimum required: {min_cov}%)")
+          if line_rate < min_cov:
+              print(f"ERROR: Coverage {line_rate:.2f}% is below {min_cov}%!")
+              sys.exit(1)
+          EOF
+
+      - name: Upload Test & Coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-and-coverage-reports
+          path: |
+            ./TestResults
+            ./CoverageReport
+
+  docker:
+    name: Docker Build (${{ matrix.service }})
+    needs: [ lint, test ]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: webapi
+            dockerfile: src/WebApi/Dockerfile
+          - service: worker
+            dockerfile: src/Worker/Dockerfile
+          - service: signalr
+            dockerfile: src/SignalR/Dockerfile
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set lowercase repository name
+        run: echo "REPO_LC=${GITHUB_REPOSITORY,,}" >> $GITHUB_ENV
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./src
+          file: ./${{ matrix.dockerfile }}
+          push: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
+          tags: |
+            ghcr.io/${{ env.REPO_LC }}/pixelqueue-${{ matrix.service }}:latest
+            ghcr.io/${{ env.REPO_LC }}/pixelqueue-${{ matrix.service }}:${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  deploy-minikube:
+    name: Deploy to Minikube
+    needs: [ docker ]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set lowercase repository name
+        run: echo "REPO_LC=${GITHUB_REPOSITORY,,}" >> $GITHUB_ENV
+
+      - name: Start Minikube
+        uses: medyagh/setup-minikube@latest
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pull images and load into Minikube
+        run: |
+          for svc in webapi worker signalr; do
+            docker pull ghcr.io/${{ env.REPO_LC }}/pixelqueue-${svc}:${{ github.sha }}
+            docker tag ghcr.io/${{ env.REPO_LC }}/pixelqueue-${svc}:${{ github.sha }} pixelqueue-${svc}:latest
+            minikube image load pixelqueue-${svc}:latest
+          done
+
+      - name: Create Kubernetes Secrets from GitHub Secrets
+        env:
+          MONGO_CONN: ${{ secrets.MONGO_CONNECTION_STRING }}
+          RMQ_USER: ${{ secrets.RABBITMQ_USER }}
+          RMQ_PASS: ${{ secrets.RABBITMQ_PASS }}
+        run: |
+          kubectl create secret generic pixelqueue-secrets \
+            --from-literal=Mongo__ConnectionString="${MONGO_CONN:-mongodb://mongodb:27017}" \
+            --from-literal=RABBITMQ_DEFAULT_USER="${RMQ_USER:-guest}" \
+            --from-literal=RABBITMQ_DEFAULT_PASS="${RMQ_PASS:-guest}" \
+            --from-literal=RabbitMq__Username="${RMQ_USER:-guest}" \
+            --from-literal=RabbitMq__Password="${RMQ_PASS:-guest}" \
+            --dry-run=client -o yaml | kubectl apply -f -
+
+      - name: Apply Kubernetes manifests
+        run: |
+          kubectl apply -f Deploy/
+          kubectl rollout status deployment/webapi --timeout=180s
+          kubectl rollout status deployment/worker --timeout=180s
+          kubectl rollout status deployment/signalr --timeout=180s
+          kubectl get pods -o wide
