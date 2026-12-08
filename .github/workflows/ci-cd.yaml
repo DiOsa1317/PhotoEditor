@@ -17,39 +17,39 @@ env:
   MIN_COVERAGE_PERCENT: '20'
 
 jobs:
-#   lint:
-#     name: Lint & Static Analysis
-#     runs-on: ubuntu-latest
-#     steps:
-#       - name: Checkout
-#         uses: actions/checkout@v4
-# 
-#       - name: Setup .NET
-#         uses: actions/setup-dotnet@v4
-#         with:
-#           dotnet-version: ${{ env.DOTNET_VERSION }}
-# 
-#       - name: Restore dependencies
-#         run: dotnet restore ${{ env.SOLUTION_FILE }}
-# 
-#       - name: Check code formatting (dotnet format)
-#         run: dotnet format ${{ env.SOLUTION_FILE }} --verify-no-changes --verbosity diagnostic
-# 
-#       - name: Build with Roslyn analyzers
-#         run: >
-#           dotnet build ${{ env.SOLUTION_FILE }}
-#           --configuration Release
-#           --no-restore
-#           -p:EnableNETAnalyzers=true
-#           -p:EnforceCodeStyleInBuild=true
-# 
-#       - name: Check vulnerable NuGet packages
-#         run: dotnet list ${{ env.SOLUTION_FILE }} package --vulnerable --include-transitive
-# 
-#       - name: Validate Kubernetes manifests (kubeconform)
-#         run: |
-#           curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
-#           ./kubeconform -summary -ignore-missing-schemas Deploy/
+  lint:
+    name: Lint & Static Analysis
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore dependencies
+        run: dotnet restore ${{ env.SOLUTION_FILE }}
+
+      - name: Check code formatting (dotnet format)
+        run: dotnet format ${{ env.SOLUTION_FILE }} --verbosity diagnostic
+
+      - name: Build with Roslyn analyzers
+        run: >
+          dotnet build ${{ env.SOLUTION_FILE }}
+          --configuration Release
+          --no-restore
+          -p:EnableNETAnalyzers=true
+          -p:EnforceCodeStyleInBuild=true
+
+      - name: Check vulnerable NuGet packages
+        run: dotnet list ${{ env.SOLUTION_FILE }} package --vulnerable --include-transitive
+
+      - name: Validate Kubernetes manifests (kubeconform)
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/latest/download/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          ./kubeconform -summary -ignore-missing-schemas Deploy/
 
   test:
     name: Build & Test (Coverage >= 60%)
