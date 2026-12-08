@@ -27,6 +27,14 @@
       timeout: 5s
       retries: 5
 
+  jaeger:
+    image: jaegertracing/all-in-one:latest
+    container_name: pixelqueue-jaeger
+    ports:
+      - "16686:16686"
+      - "4317:4317"
+      - "4318:4318"
+
   webapi:
     build:
       context: ./src
@@ -42,6 +50,7 @@
       RabbitMq:Password: guest
       ASPNETCORE_ENVIRONMENT: Development
       Cors:Origins: http://localhost:5001
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
     depends_on:
       mongodb:
         condition: service_healthy
@@ -53,12 +62,15 @@
       context: ./src
       dockerfile: Worker/Dockerfile
     container_name: pixelqueue-worker
+    ports:
+      - "5209:80"
     environment:
       Mongo:ConnectionString: mongodb://mongodb:27017
       Mongo:Database: pixelqueue
       RabbitMq:Host: rabbitmq
       RabbitMq:Username: guest
       RabbitMq:Password: guest
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
     depends_on:
       mongodb:
         condition: service_healthy
@@ -73,11 +85,16 @@
     ports:
       - "5001:80"
     environment:
+      Mongo:ConnectionString: mongodb://mongodb:27017
+      Mongo:Database: pixelqueue
       RabbitMq:Host: rabbitmq
       RabbitMq:Username: guest
       RabbitMq:Password: guest
       Api:BaseUrl: http://localhost:5000
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4317
     depends_on:
+      mongodb:
+        condition: service_healthy
       rabbitmq:
         condition: service_healthy
 

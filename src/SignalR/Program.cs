@@ -1,18 +1,27 @@
 using MassTransit;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using MongoDB.Driver;
 using Notifications;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Prometheus;
 using Serilog;
 using Serilog.Formatting.Compact;
+using Shared.Infrastructure.Interfaces;
+using Shared.Infrastructure.Mongo;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Host.UseSerilog((ctx, cfg) => cfg
     .Enrich.FromLogContext()
     .WriteTo.Console(new CompactJsonFormatter()));
+
+var mongoClient = new MongoClient(builder.Configuration["Mongo:ConnectionString"] ?? "mongodb://localhost:27017");
+var mongoDatabase = mongoClient.GetDatabase(builder.Configuration["Mongo:Database"] ?? "pixelqueue");
+
+builder.Services.AddSingleton(mongoDatabase);
+builder.Services.AddSingleton<ISessionRepository, MongoSessionRepository>();
 
 builder.Services.AddSignalR();
 builder.Services.AddOpenTelemetry()
