@@ -189,8 +189,65 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
-  deploy-minikube:
-    name: Deploy to Minikube
+#   deploy-minikube:
+#     name: Deploy to Minikube
+#     needs: [ docker ]
+#     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+#     runs-on: ubuntu-latest
+#     permissions:
+#       contents: read
+#       packages: read
+#
+#     steps:
+#       - name: Checkout
+#         uses: actions/checkout@v4
+#
+#       - name: Set lowercase repository name
+#         run: echo "REPO_LC=${GITHUB_REPOSITORY,,}" >> $GITHUB_ENV
+#
+#       - name: Start Minikube
+#         uses: medyagh/setup-minikube@latest
+#
+#       - name: Log in to GHCR
+#         uses: docker/login-action@v3
+#         with:
+#           registry: ghcr.io
+#           username: ${{ github.actor }}
+#           password: ${{ secrets.GITHUB_TOKEN }}
+#
+#       - name: Pull images and load into Minikube
+#         run: |
+#           for svc in webapi worker signalr; do
+#             docker pull ghcr.io/${{ env.REPO_LC }}/pixelqueue-${svc}:${{ github.sha }}
+#             docker tag ghcr.io/${{ env.REPO_LC }}/pixelqueue-${svc}:${{ github.sha }} pixelqueue-${svc}:latest
+#             minikube image load pixelqueue-${svc}:latest
+#           done
+#
+#       - name: Create Kubernetes Secrets from GitHub Secrets
+#         env:
+#           MONGO_CONN: ${{ secrets.MONGO_CONNECTION_STRING }}
+#           RMQ_USER: ${{ secrets.RABBITMQ_USER }}
+#           RMQ_PASS: ${{ secrets.RABBITMQ_PASS }}
+#         run: |
+#           kubectl create secret generic pixelqueue-secrets \
+#             --from-literal=Mongo__ConnectionString="${MONGO_CONN:-mongodb://mongodb:27017}" \
+#             --from-literal=RABBITMQ_DEFAULT_USER="${RMQ_USER:-guest}" \
+#             --from-literal=RABBITMQ_DEFAULT_PASS="${RMQ_PASS:-guest}" \
+#             --from-literal=RabbitMq__Username="${RMQ_USER:-guest}" \
+#             --from-literal=RabbitMq__Password="${RMQ_PASS:-guest}" \
+#             --dry-run=client -o yaml | kubectl apply -f -
+#
+#       - name: Apply Kubernetes manifests
+#         run: |
+#           kubectl apply -f Deploy/
+#           kubectl rollout status deployment/webapi --timeout=180s
+#           kubectl rollout status deployment/worker --timeout=180s
+#           kubectl rollout status deployment/signalr --timeout=180s
+#           kubectl get pods -o wide
+
+
+  deploy-vps:
+    name: Deploy to vps (k3s)
     needs: [ docker ]
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
@@ -205,50 +262,82 @@ jobs:
       - name: Set lowercase repository name
         run: echo "REPO_LC=${GITHUB_REPOSITORY,,}" >> $GITHUB_ENV
 
-      - name: Start Minikube
-        uses: medyagh/setup-minikube@latest
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Pull images and load into Minikube
-        run: |
-          for svc in webapi worker signalr; do
-            docker pull ghcr.io/${{ env.REPO_LC }}/pixelqueue-${svc}:${{ github.sha }}
-            docker tag ghcr.io/${{ env.REPO_LC }}/pixelqueue-${svc}:${{ github.sha }} pixelqueue-${svc}:latest
-            minikube image load pixelqueue-${svc}:latest
-          done
-
-      - name: Create Kubernetes Secrets from GitHub Secrets
+      - name: Deploy to vps VM via SSH
         env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GHCR_ACTOR: ${{ github.actor }}
+          REPO_LC: ${{ env.REPO_LC }}
+          IMG_TAG: ${{ github.sha }}
           MONGO_CONN: ${{ secrets.MONGO_CONNECTION_STRING }}
           RMQ_USER: ${{ secrets.RABBITMQ_USER }}
           RMQ_PASS: ${{ secrets.RABBITMQ_PASS }}
+          GRAFANA_PASS: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
         run: |
-          kubectl create secret generic pixelqueue-secrets \
-            --from-literal=Mongo__ConnectionString="${MONGO_CONN:-mongodb://mongodb:27017}" \
-            --from-literal=RABBITMQ_DEFAULT_USER="${RMQ_USER:-guest}" \
-            --from-literal=RABBITMQ_DEFAULT_PASS="${RMQ_PASS:-guest}" \
-            --from-literal=RabbitMq__Username="${RMQ_USER:-guest}" \
-            --from-literal=RabbitMq__Password="${RMQ_PASS:-guest}" \
-            --dry-run=client -o yaml | kubectl apply -f -
+          mkdir -p ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/vps_key
+          chmod 600 ~/.ssh/vps_key
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
 
-          GRAFANA_PASS="$(openssl rand -hex 24)"
-          kubectl create secret generic pixelqueue-grafana-secrets \
-            --from-literal=admin-password="$GRAFANA_PASS" \
-            --dry-run=client -o yaml | kubectl apply -f -
+          cat > /tmp/remote.env << EOF
+          GHCR_TOKEN=$(printf '%q' "$GHCR_TOKEN")
+          GHCR_ACTOR=$(printf '%q' "$GHCR_ACTOR")
+          REPO_LC=$(printf '%q' "$REPO_LC")
+          IMG_TAG=$(printf '%q' "$IMG_TAG")
+          MONGO_CONN=$(printf '%q' "${MONGO_CONN:-mongodb://mongodb:27017}")
+          RMQ_USER=$(printf '%q' "${RMQ_USER:-guest}")
+          RMQ_PASS=$(printf '%q' "${RMQ_PASS:-guest}")
+          GRAFANA_PASS=$(printf '%q' "${GRAFANA_PASS:-}")
+          EOF
+
+          ssh -i ~/.ssh/vps_key "$VPS_USER@$VPS_HOST" "mkdir -p ~/pixelqueue/Deploy"
+          scp -i ~/.ssh/vps_key -r Deploy/* "$VPS_USER@$VPS_HOST:~/pixelqueue/Deploy/"
+          scp -i ~/.ssh/vps_key /tmp/remote.env "$VPS_USER@$VPS_HOST:/tmp/remote.env"
+          rm -f /tmp/remote.env
+
+          ssh -i ~/.ssh/vps_key "$VPS_USER@$VPS_HOST" 'bash -s' << 'REMOTE_EOF'
+          set -euo pipefail
+          source /tmp/remote.env
+          rm -f /tmp/remote.env
+
+          echo "$GHCR_TOKEN" | sudo docker login ghcr.io -u "$GHCR_ACTOR" --password-stdin
+
+          for svc in webapi worker signalr; do
+            sudo docker pull "ghcr.io/${REPO_LC}/pixelqueue-${svc}:${IMG_TAG}"
+            sudo docker tag "ghcr.io/${REPO_LC}/pixelqueue-${svc}:${IMG_TAG}" "pixelqueue-${svc}:latest"
+            sudo docker save "pixelqueue-${svc}:latest" | sudo k3s ctr images import -
+          done
+
+          sudo docker logout ghcr.io
+
+          if [ -n "$GRAFANA_PASS" ]; then
+            sudo k3s kubectl create secret generic pixelqueue-grafana-secrets \
+              --from-literal=admin-password="$GRAFANA_PASS" \
+              --dry-run=client -o yaml | sudo k3s kubectl apply -f -
+          elif ! sudo k3s kubectl get secret pixelqueue-grafana-secrets >/dev/null 2>&1; then
+            GRAFANA_PASS="$(openssl rand -hex 24)"
+            sudo k3s kubectl create secret generic pixelqueue-grafana-secrets \
+              --from-literal=admin-password="$GRAFANA_PASS" \
+              --dry-run=client -o yaml | sudo k3s kubectl apply -f -
+          fi
           unset GRAFANA_PASS
 
-      - name: Apply Kubernetes manifests
-        run: |
-          kubectl apply -f Deploy/
-          kubectl rollout status deployment/webapi --timeout=180s
-          kubectl rollout status deployment/worker --timeout=180s
-          kubectl rollout status deployment/signalr --timeout=180s
-          kubectl rollout status deployment/prometheus --timeout=180s
-          kubectl rollout status deployment/grafana --timeout=180s
-          kubectl get pods -o wide
+          sudo k3s kubectl create secret generic pixelqueue-secrets \
+            --from-literal=Mongo__ConnectionString="$MONGO_CONN" \
+            --from-literal=RABBITMQ_DEFAULT_USER="$RMQ_USER" \
+            --from-literal=RABBITMQ_DEFAULT_PASS="$RMQ_PASS" \
+            --from-literal=RabbitMq__Username="$RMQ_USER" \
+            --from-literal=RabbitMq__Password="$RMQ_PASS" \
+            --dry-run=client -o yaml | sudo k3s kubectl apply -f -
+
+          sudo k3s kubectl apply -f ~/pixelqueue/Deploy/
+          sudo k3s kubectl rollout restart deployment webapi worker signalr
+          sudo k3s kubectl rollout status deployment/webapi --timeout=180s
+          sudo k3s kubectl rollout status deployment/worker --timeout=180s
+          sudo k3s kubectl rollout status deployment/signalr --timeout=180s
+          sudo k3s kubectl rollout status deployment/prometheus --timeout=180s
+          sudo k3s kubectl rollout status deployment/grafana --timeout=180s
+          sudo k3s kubectl get pods -o wide
+          REMOTE_EOF
