@@ -8,6 +8,7 @@ using Elastic.Ingest.Elasticsearch;
 using Elastic.Ingest.Elasticsearch.DataStreams;
 using Elastic.Serilog.Sinks;
 using Serilog;
+using Serilog.Events;
 using Serilog.Formatting.Compact;
 using Shared.Infrastructure.Interfaces;
 using Shared.Infrastructure.Mongo;
@@ -21,6 +22,13 @@ var elasticsearchUrl = builder.Configuration["Elasticsearch:Url"];
 
 builder.Host.UseSerilog((_, cfg) =>
 {
+    cfg.MinimumLevel.Override(
+        "Microsoft.AspNetCore.Hosting.Diagnostics",
+        LogEventLevel.Warning);
+    cfg.MinimumLevel.Override(
+        "Microsoft.AspNetCore.Routing.EndpointMiddleware",
+        LogEventLevel.Warning);
+
     var loggerConfiguration = cfg
         .Enrich.FromLogContext()
         .WriteTo.Console(new CompactJsonFormatter());
@@ -80,7 +88,19 @@ builder.Services.AddOpenTelemetry()
         .AddOtlpExporter());
 
 var app = builder.Build();
-app.UseSerilogRequestLogging();
+app.UseSerilogRequestLogging(options =>
+{
+    options.GetLevel = (context, _, exception) =>
+    {
+        if (context.Request.Path.StartsWithSegments("/metrics"))
+            return LogEventLevel.Verbose;
+
+        if (exception != null || context.Response.StatusCode >= 500)
+            return LogEventLevel.Error;
+
+        return LogEventLevel.Information;
+    };
+});
 app.UseHttpMetrics();
 
 app.MapGet("/health", () => Results.Ok(new { status = "healthy", service = "worker" }));
