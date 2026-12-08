@@ -8,8 +8,13 @@ public class SessionSecurityOperationFilter : IOperationFilter
 {
     public void Apply(OpenApiOperation operation, OperationFilterContext context)
     {
-        if (context.MethodInfo.DeclaringType != typeof(TasksController) ||
-            context.MethodInfo.Name != nameof(TasksController.Create))
+        var requiresSession = context.MethodInfo.Name is
+            nameof(TasksController.Create) or
+            nameof(TasksController.GetMyTasks) or
+            nameof(TasksController.Get) or
+            nameof(TasksController.GetResult);
+
+        if (context.MethodInfo.DeclaringType != typeof(TasksController) || !requiresSession)
             return;
 
         operation.Security.Add(new OpenApiSecurityRequirement

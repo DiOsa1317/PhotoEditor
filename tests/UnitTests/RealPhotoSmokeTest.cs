@@ -8,7 +8,7 @@ namespace UnitTests;
 public class RealPhotoSmokeTest
 {
     [Test]
-    public void ApplyAllFilters_ToSamplePhoto()
+    public void ApplyAllFiltersToSamplePhoto()
     {
         var sourcePath = Path.Combine(TestContext.CurrentContext.TestDirectory, "sample.jpg");
         var source = File.ReadAllBytes(sourcePath);

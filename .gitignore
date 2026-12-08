@@ -48,3 +48,4 @@ ehthumbs.db
 *.db
 crashdump/
 Deploy/secret.yaml
+CoverageReport/

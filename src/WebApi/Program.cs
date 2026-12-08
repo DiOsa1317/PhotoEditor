@@ -1,20 +1,48 @@
 using MassTransit;
 using MongoDB.Driver;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.OpenApi.Models;
 using OpenTelemetry.Resources;
 using OpenTelemetry.Trace;
 using Prometheus;
+using Elastic.Ingest.Elasticsearch;
+using Elastic.Ingest.Elasticsearch.DataStreams;
+using Elastic.Serilog.Sinks;
 using Serilog;
+using Serilog.Events;
 using Serilog.Formatting.Compact;
+using Shared.Domain;
 using Shared.Infrastructure.Interfaces;
 using Shared.Infrastructure.Mongo;
 using WebApi;
+using WebApi.HealthChecks;
 using LogContext = Serilog.Context.LogContext;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Host.UseSerilog((_, cfg) => cfg
-    .Enrich.FromLogContext()
-    .WriteTo.Console(new CompactJsonFormatter()));
+var elasticsearchUrl = builder.Configuration["Elasticsearch:Url"];
+
+builder.Host.UseSerilog((_, cfg) =>
+{
+    cfg.MinimumLevel.Override(
+        "Microsoft.AspNetCore.Hosting.Diagnostics",
+        LogEventLevel.Warning);
+    cfg.MinimumLevel.Override(
+        "Microsoft.AspNetCore.Routing.EndpointMiddleware",
+        LogEventLevel.Warning);
+
+    var loggerConfiguration = cfg
+        .Enrich.FromLogContext()
+        .WriteTo.Console(new CompactJsonFormatter());
+
+    if (Uri.TryCreate(elasticsearchUrl, UriKind.Absolute, out var elasticsearchUri))
+    {
+        loggerConfiguration.WriteTo.Elasticsearch(new[] { elasticsearchUri }, options =>
+        {
+            options.DataStream = new DataStreamName("logs", "pixelqueue", "local");
+            options.BootstrapMethod = BootstrapMethod.Silent;
+        });
+    }
+});
 
 builder.Services.AddProblemDetails(options =>
 {
@@ -50,10 +78,21 @@ var mongoDatabase = mongoClient.GetDatabase(builder.Configuration["Mongo:Databas
 
 
 builder.Services.AddSingleton(mongoDatabase);
+builder.Services
+    .AddHealthChecks()
+    .AddCheck<MongoHealthCheck>(
+        "mongodb",
+        tags: ["ready"],
+        timeout: TimeSpan.FromSeconds(5));
 builder.Services.AddSingleton<ITaskRepository, MongoTaskRepository>();
 builder.Services.AddSingleton<IFileStorage, MongoFileStorage>();
 builder.Services.AddMassTransit(x =>
 {
+    x.ConfigureHealthCheckOptions(options =>
+    {
+        options.Name = "rabbitmq";
+        options.Tags.Add("ready");
+    });
     x.UsingRabbitMq((_, cfg) =>
     {
         cfg.Host(builder.Configuration["RabbitMq:Host"] ?? "localhost", host =>
@@ -76,6 +115,7 @@ builder.Services.AddOpenTelemetry()
 
 builder.Services.AddSingleton<IUserRepository, MongoUserRepository>();
 builder.Services.AddSingleton<ISessionRepository, MongoSessionRepository>();
+builder.Services.AddSingleton<IPasswordHasher<User>, PasswordHasher<User>>();
 
 var app = builder.Build();
 app.UseExceptionHandler();
@@ -90,7 +130,19 @@ app.Use(async (context, next) =>
         await next();
     }
 });
-app.UseSerilogRequestLogging();
+app.UseSerilogRequestLogging(options =>
+{
+    options.GetLevel = (context, _, exception) =>
+    {
+        if (context.Request.Path.StartsWithSegments("/metrics"))
+            return LogEventLevel.Verbose;
+
+        if (exception != null || context.Response.StatusCode >= 500)
+            return LogEventLevel.Error;
+
+        return LogEventLevel.Information;
+    };
+});
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
@@ -105,13 +157,15 @@ app.UseCors();
 app.UseHttpMetrics();
 
 
-app.UseAuthorization();
-
 app.MapControllers();
 // app.MapControllerRoute(
 //     name : "default",
 //     pattern : "{}"
 // );
+app.UseAuthorization();
+
 app.MapMetrics();
 
 app.Run();
+
+public partial class Program { }

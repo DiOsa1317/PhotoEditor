@@ -199,22 +199,47 @@
 <script>
     const apiUrl = fetch("/config").then(r => r.json()).then(c => c.apiUrl);
 
+    function createSessionId() {
+        if (typeof window.crypto?.randomUUID === "function") {
+            return window.crypto.randomUUID();
+        }
+
+        const bytes = new Uint8Array(16);
+        if (typeof window.crypto?.getRandomValues === "function") {
+            window.crypto.getRandomValues(bytes);
+        } else {
+            for (let i = 0; i < bytes.length; i++) {
+                bytes[i] = Math.floor(Math.random() * 256);
+            }
+        }
+
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        const hex = Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+
     // Анонимный sessionId генерируется только при отправке задачи без авторизации
     let sessionId = localStorage.getItem("authSessionId") || localStorage.getItem("anonSessionId");
     if (!sessionId) {
-        sessionId = crypto.randomUUID();
+        sessionId = createSessionId();
         localStorage.setItem("anonSessionId", sessionId);
     }
 
     const taskRows = {};
+    const taskSessions = {};
 
-    function addTaskRow(taskId, filter) {
+    function addTaskRow(taskId, filter, taskSessionId, authenticatedTask) {
         const row = document.createElement("div");
         row.className = "task";
         row.innerHTML = '<div></div><div class="status"></div><div class="result"></div>';
         row.children[0].textContent = "Задача " + taskId.slice(0, 8) + " · " + filter;
         document.getElementById("tasks").prepend(row);
         taskRows[taskId] = row;
+        taskSessions[taskId] = {
+            sessionId: authenticatedTask ? null : taskSessionId,
+            authenticated: authenticatedTask
+        };
         setStatus(taskId, "В очереди…", "Pending");
     }
 
@@ -225,15 +250,14 @@
         el.className = "status " + (cls || "");
     }
 
-    async function showResult(taskId) {
+    async function addResultToBox(taskId, taskSessionId, box) {
+        if (!taskSessionId) return false;
         const API = await apiUrl;
-        const response = await fetch(API + "/tasks/" + taskId + "/result");
-        if (!response.ok) {
-            setStatus(taskId, "Не удалось скачать результат", "Failed");
-            return;
-        }
+        const response = await fetch(API + "/tasks/" + taskId + "/result", {
+            headers: {"Authorization": "Bearer " + taskSessionId}
+        });
+        if (!response.ok) return false;
         const url = URL.createObjectURL(await response.blob());
-        const box = taskRows[taskId].querySelector(".result");
         const img = document.createElement("img");
         img.src = url;
         const link = document.createElement("a");
@@ -241,6 +265,66 @@
         link.download = taskId + ".png";
         link.textContent = "Скачать";
         box.append(img, document.createElement("br"), link);
+        return true;
+    }
+
+    async function showResult(taskId) {
+        const box = taskRows[taskId]?.querySelector(".result");
+        const taskSession = taskSessions[taskId];
+        if (!box || box.dataset.loading === "true" || box.dataset.loaded === "true") {
+            return;
+        }
+
+        const bearerToken = taskSession?.authenticated
+            ? localStorage.getItem("authSessionId")
+            : taskSession?.sessionId;
+        box.dataset.loading = "true";
+        const loaded = await addResultToBox(taskId, bearerToken, box);
+        box.dataset.loading = "false";
+        if (loaded) {
+            box.dataset.loaded = "true";
+            setStatus(taskId, "Готово", "Completed");
+        } else {
+            setStatus(taskId, "Не удалось скачать результат", "Failed");
+        }
+    }
+
+    function watchTaskStatus(taskId, bearerToken) {
+        let attempts = 0;
+        const poll = async () => {
+            if (++attempts > 120) {
+                setStatus(taskId, "Не удалось проверить статус задачи", "Failed");
+                return;
+            }
+
+            try {
+                const API = await apiUrl;
+                const response = await fetch(API + "/tasks/" + taskId, {
+                    headers: {"Authorization": "Bearer " + bearerToken}
+                });
+                if (response.ok) {
+                    const task = await response.json();
+                    if (task.status === 2) {
+                        setStatus(taskId, "Готово", "Completed");
+                        await showResult(taskId);
+                        return;
+                    }
+                    if (task.status === 3) {
+                        setStatus(taskId, "Задача завершилась с ошибкой", "Failed");
+                        return;
+                    }
+                } else if (response.status === 401 || response.status === 404) {
+                    setStatus(taskId, "Не удалось получить статус задачи", "Failed");
+                    return;
+                }
+            } catch {
+                // Повторим запрос: API может временно быть недоступно.
+            }
+
+            window.setTimeout(poll, 3000);
+        };
+
+        window.setTimeout(poll, 3000);
     }
 
     let historyVisible = false;
@@ -289,38 +373,66 @@
             st.className = "status " + (t.status === 2 ? "Completed" : "");
             if (t.status === 2) {
                 const box = row.querySelector(".result");
-                const img = document.createElement("img");
-                img.src = API + "/tasks/" + t.id + "/result";
-                const link = document.createElement("a");
-                link.href = API + "/tasks/" + t.id + "/result";
-                link.download = t.id + ".png";
-                link.textContent = "Скачать";
-                box.append(img, document.createElement("br"), link);
+                addResultToBox(t.id, localStorage.getItem("authSessionId"), box);
             }
             container.append(row);
         });
     }
 
-    const connection = new signalR.HubConnectionBuilder()
-        .withUrl("/hubs/notifications?sessionId=" + sessionId)
-        .withAutomaticReconnect()
-        .build();
+    let connection;
 
-    connection.on("TaskCompleted", (data) => {
-        setStatus(data.taskId, "Готово", "Completed");
-        showResult(data.taskId);
-    });
-    connection.on("TaskFailed", (data) => {
-        setStatus(data.taskId, "Ошибка: " + data.error, "Failed");
-    });
-    connection.onreconnected(() => setConn("подключено"));
-    connection.onclose(() => setConn("нет связи"));
+    function createNotificationConnection() {
+        if (!window.signalR?.HubConnectionBuilder) {
+            return null;
+        }
+
+        const nextConnection = new window.signalR.HubConnectionBuilder()
+            .withUrl("/hubs/notifications?sessionId=" + encodeURIComponent(sessionId))
+            .withAutomaticReconnect()
+            .build();
+
+        nextConnection.on("TaskCompleted", (data) => {
+            setStatus(data.taskId, "Готово", "Completed");
+            showResult(data.taskId);
+        });
+        nextConnection.on("TaskFailed", (data) => {
+            setStatus(data.taskId, "Ошибка: " + data.error, "Failed");
+        });
+        nextConnection.onreconnected(() => setConn("подключено"));
+        nextConnection.onclose(() => setConn("нет связи"));
+
+        return nextConnection;
+    }
 
     function setConn(text) {
         document.getElementById("conn").textContent = "Уведомления: " + text;
     }
 
-    connection.start().then(() => setConn("подключено")).catch(() => setConn("нет связи"));
+    async function reconnectNotifications() {
+        if (connection) {
+            await connection.stop();
+        }
+
+        connection = createNotificationConnection();
+        if (!connection) {
+            setConn("клиент SignalR не загрузился");
+            return;
+        }
+
+        try {
+            await connection.start();
+            setConn("подключено");
+        } catch {
+            setConn("нет связи");
+        }
+    }
+
+    connection = createNotificationConnection();
+    if (connection) {
+        connection.start().then(() => setConn("подключено")).catch(() => setConn("нет связи"));
+    } else {
+        setConn("клиент SignalR не загрузился");
+    }
 
     const filterSelect = document.getElementById("filter");
     filterSelect.onchange = () => {
@@ -387,10 +499,7 @@
             sessionId = data.sessionId;
             updateAuthUI();
             loadHistory();
-            connection.stop().then(() => {
-                connection.withUrl("/hubs/notifications?sessionId=" + sessionId);
-                connection.start().then(() => setConn("подключено"));
-            });
+            await reconnectNotifications();
         } catch (err) {
             document.getElementById("authStatus").textContent = "Ошибка сети";
         }
@@ -427,28 +536,22 @@
             sessionId = data.sessionId;
             updateAuthUI();
             loadHistory();
-            connection.stop().then(() => {
-                connection.withUrl("/hubs/notifications?sessionId=" + sessionId);
-                connection.start().then(() => setConn("подключено"));
-            });
+            await reconnectNotifications();
         } catch (err) {
             document.getElementById("authStatus").textContent = "Ошибка сети";
         }
     }
 
-    function logout() {
+    async function logout() {
         localStorage.removeItem("authSessionId");
-        sessionId = crypto.randomUUID();
+        sessionId = createSessionId();
         localStorage.setItem("anonSessionId", sessionId);
         updateAuthUI();
         document.getElementById("history").innerHTML = "";
         document.getElementById("history").style.display = "none";
         document.getElementById("loadHistoryBtn").textContent = "Показать историю";
         historyVisible = false;
-        connection.stop().then(() => {
-            connection.withUrl("/hubs/notifications?sessionId=" + sessionId);
-            connection.start().then(() => setConn("подключено"));
-        });
+        await reconnectNotifications();
     }
 
     updateAuthUI();
@@ -474,7 +577,11 @@
                 alert(data.error || "Ошибка при отправке");
                 return;
             }
-            addTaskRow(data.id, filterSelect.value);
+            addTaskRow(data.id, filterSelect.value, data.sessionId, !!authSid);
+            const taskToken = authSid || data.sessionId;
+            if (!connection || connection.state !== window.signalR?.HubConnectionState?.Connected) {
+                watchTaskStatus(data.id, taskToken);
+            }
         } catch (err) {
             alert("Не удалось связаться с WebApi. Он запущен?");
         }

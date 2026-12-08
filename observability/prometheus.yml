@@ -1,0 +1,23 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["prometheus:9090"]
+
+  - job_name: webapi
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["webapi:80"]
+
+  - job_name: worker
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["worker:80"]
+
+  - job_name: signalr
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["signalr:80"]
