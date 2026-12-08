@@ -120,13 +120,13 @@ app.UseCors();
 app.UseHttpMetrics();
 
 
-app.UseAuthorization();
-
 app.MapControllers();
 // app.MapControllerRoute(
 //     name : "default",
 //     pattern : "{}"
 // );
+app.UseAuthorization();
+
 app.MapMetrics();
 
 app.Run();
