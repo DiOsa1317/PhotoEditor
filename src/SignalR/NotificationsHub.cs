@@ -7,8 +7,13 @@ public class NotificationsHub : Hub
     public override async Task OnConnectedAsync()
     {
         var sessionId = Context.GetHttpContext()?.Request.Query["sessionId"].ToString();
-        if (!string.IsNullOrEmpty(sessionId)) await Groups.AddToGroupAsync(Context.ConnectionId, sessionId);
+        if (!Guid.TryParseExact(sessionId, "D", out var parsedSessionId))
+        {
+            Context.Abort();
+            return;
+        }
 
+        await Groups.AddToGroupAsync(Context.ConnectionId, parsedSessionId.ToString());
         await base.OnConnectedAsync();
     }
 }
