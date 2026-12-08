@@ -274,6 +274,7 @@ jobs:
           MONGO_CONN: ${{ secrets.MONGO_CONNECTION_STRING }}
           RMQ_USER: ${{ secrets.RABBITMQ_USER }}
           RMQ_PASS: ${{ secrets.RABBITMQ_PASS }}
+          GRAFANA_PASS: ${{ secrets.GRAFANA_ADMIN_PASSWORD }}
         run: |
           mkdir -p ~/.ssh
           printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/vps_key
@@ -288,6 +289,7 @@ jobs:
           MONGO_CONN=$(printf '%q' "${MONGO_CONN:-mongodb://mongodb:27017}")
           RMQ_USER=$(printf '%q' "${RMQ_USER:-guest}")
           RMQ_PASS=$(printf '%q' "${RMQ_PASS:-guest}")
+          GRAFANA_PASS=$(printf '%q' "${GRAFANA_PASS:-}")
           EOF
 
           ssh -i ~/.ssh/vps_key "$VPS_USER@$VPS_HOST" "mkdir -p ~/pixelqueue/Deploy"
@@ -310,6 +312,18 @@ jobs:
 
           sudo docker logout ghcr.io
 
+          if [ -n "$GRAFANA_PASS" ]; then
+            sudo k3s kubectl create secret generic pixelqueue-grafana-secrets \
+              --from-literal=admin-password="$GRAFANA_PASS" \
+              --dry-run=client -o yaml | sudo k3s kubectl apply -f -
+          elif ! sudo k3s kubectl get secret pixelqueue-grafana-secrets >/dev/null 2>&1; then
+            GRAFANA_PASS="$(openssl rand -hex 24)"
+            sudo k3s kubectl create secret generic pixelqueue-grafana-secrets \
+              --from-literal=admin-password="$GRAFANA_PASS" \
+              --dry-run=client -o yaml | sudo k3s kubectl apply -f -
+          fi
+          unset GRAFANA_PASS
+
           sudo k3s kubectl create secret generic pixelqueue-secrets \
             --from-literal=Mongo__ConnectionString="$MONGO_CONN" \
             --from-literal=RABBITMQ_DEFAULT_USER="$RMQ_USER" \
@@ -323,5 +337,7 @@ jobs:
           sudo k3s kubectl rollout status deployment/webapi --timeout=180s
           sudo k3s kubectl rollout status deployment/worker --timeout=180s
           sudo k3s kubectl rollout status deployment/signalr --timeout=180s
+          sudo k3s kubectl rollout status deployment/prometheus --timeout=180s
+          sudo k3s kubectl rollout status deployment/grafana --timeout=180s
           sudo k3s kubectl get pods -o wide
           REMOTE_EOF
