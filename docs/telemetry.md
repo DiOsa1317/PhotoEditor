@@ -51,6 +51,32 @@ Prometheus опрашивает контейнерные адреса `webapi:80
 
 Пользовательские метрики Worker появляются после обработки первой задачи. Consumer записывает метрики при получении, повторе, ошибке и завершении обработки задачи. Проверить метрики можно в Prometheus на `http://localhost:9090` или на дашборде Grafana.
 
+## Мониторинг в Kubernetes
+
+Манифест `Deploy/observability.yaml` разворачивает Prometheus и Grafana внутри кластера. Prometheus опрашивает сервисы `webapi`, `worker` и `signalr` по `/metrics`; Grafana автоматически загружает источник Prometheus и дашборд **PixelQueue — metrics**. Эти сервисы используют `ClusterIP`, поэтому они не публикуются в интернет.
+
+Перед применением манифеста создай пароль Grafana в Kubernetes Secret, не добавляя его в репозиторий:
+
+```bash
+printf 'Grafana admin password: '
+read -s GRAFANA_PASS
+printf '\n'
+kubectl create secret generic pixelqueue-grafana-secrets \
+  --from-literal=admin-password="$GRAFANA_PASS"
+unset GRAFANA_PASS
+kubectl apply -f Deploy/observability.yaml
+kubectl rollout status deployment/prometheus
+kubectl rollout status deployment/grafana
+```
+
+Пользователь `admin` задаётся манифестом. Для доступа из компьютера, подключённого к кластеру, используй port-forward:
+
+```bash
+kubectl port-forward service/grafana 3001:3000
+```
+
+Затем открой `http://localhost:3001` и выбери **Dashboards → PixelQueue → PixelQueue — metrics**. Порт `3001` выбран, чтобы не конфликтовать с Grafana из Docker Compose на `3000`. Для удалённого доступа к Grafana администратору кластера нужно предоставить защищённый доступ; Prometheus и Grafana не следует открывать наружу напрямую.
+
 ## Проверка состояния
 
 - WebAPI: `GET /health` сообщает, что процесс запущен; `GET /ready` проверяет доступность MongoDB и RabbitMQ.

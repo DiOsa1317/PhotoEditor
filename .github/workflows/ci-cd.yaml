@@ -237,10 +237,18 @@ jobs:
             --from-literal=RabbitMq__Password="${RMQ_PASS:-guest}" \
             --dry-run=client -o yaml | kubectl apply -f -
 
+          GRAFANA_PASS="$(openssl rand -hex 24)"
+          kubectl create secret generic pixelqueue-grafana-secrets \
+            --from-literal=admin-password="$GRAFANA_PASS" \
+            --dry-run=client -o yaml | kubectl apply -f -
+          unset GRAFANA_PASS
+
       - name: Apply Kubernetes manifests
         run: |
           kubectl apply -f Deploy/
           kubectl rollout status deployment/webapi --timeout=180s
           kubectl rollout status deployment/worker --timeout=180s
           kubectl rollout status deployment/signalr --timeout=180s
+          kubectl rollout status deployment/prometheus --timeout=180s
+          kubectl rollout status deployment/grafana --timeout=180s
           kubectl get pods -o wide

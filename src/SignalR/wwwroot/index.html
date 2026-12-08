@@ -199,10 +199,30 @@
 <script>
     const apiUrl = fetch("/config").then(r => r.json()).then(c => c.apiUrl);
 
+    function createSessionId() {
+        if (typeof window.crypto?.randomUUID === "function") {
+            return window.crypto.randomUUID();
+        }
+
+        const bytes = new Uint8Array(16);
+        if (typeof window.crypto?.getRandomValues === "function") {
+            window.crypto.getRandomValues(bytes);
+        } else {
+            for (let i = 0; i < bytes.length; i++) {
+                bytes[i] = Math.floor(Math.random() * 256);
+            }
+        }
+
+        bytes[6] = (bytes[6] & 0x0f) | 0x40;
+        bytes[8] = (bytes[8] & 0x3f) | 0x80;
+        const hex = Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+        return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    }
+
     // Анонимный sessionId генерируется только при отправке задачи без авторизации
     let sessionId = localStorage.getItem("authSessionId") || localStorage.getItem("anonSessionId");
     if (!sessionId) {
-        sessionId = crypto.randomUUID();
+        sessionId = createSessionId();
         localStorage.setItem("anonSessionId", sessionId);
     }
 
@@ -251,12 +271,60 @@
     async function showResult(taskId) {
         const box = taskRows[taskId]?.querySelector(".result");
         const taskSession = taskSessions[taskId];
+        if (!box || box.dataset.loading === "true" || box.dataset.loaded === "true") {
+            return;
+        }
+
         const bearerToken = taskSession?.authenticated
             ? localStorage.getItem("authSessionId")
             : taskSession?.sessionId;
-        if (!box || !await addResultToBox(taskId, bearerToken, box)) {
+        box.dataset.loading = "true";
+        const loaded = await addResultToBox(taskId, bearerToken, box);
+        box.dataset.loading = "false";
+        if (loaded) {
+            box.dataset.loaded = "true";
+            setStatus(taskId, "Готово", "Completed");
+        } else {
             setStatus(taskId, "Не удалось скачать результат", "Failed");
         }
+    }
+
+    function watchTaskStatus(taskId, bearerToken) {
+        let attempts = 0;
+        const poll = async () => {
+            if (++attempts > 120) {
+                setStatus(taskId, "Не удалось проверить статус задачи", "Failed");
+                return;
+            }
+
+            try {
+                const API = await apiUrl;
+                const response = await fetch(API + "/tasks/" + taskId, {
+                    headers: {"Authorization": "Bearer " + bearerToken}
+                });
+                if (response.ok) {
+                    const task = await response.json();
+                    if (task.status === 2) {
+                        setStatus(taskId, "Готово", "Completed");
+                        await showResult(taskId);
+                        return;
+                    }
+                    if (task.status === 3) {
+                        setStatus(taskId, "Задача завершилась с ошибкой", "Failed");
+                        return;
+                    }
+                } else if (response.status === 401 || response.status === 404) {
+                    setStatus(taskId, "Не удалось получить статус задачи", "Failed");
+                    return;
+                }
+            } catch {
+                // Повторим запрос: API может временно быть недоступно.
+            }
+
+            window.setTimeout(poll, 3000);
+        };
+
+        window.setTimeout(poll, 3000);
     }
 
     let historyVisible = false;
@@ -314,7 +382,11 @@
     let connection;
 
     function createNotificationConnection() {
-        const nextConnection = new signalR.HubConnectionBuilder()
+        if (!window.signalR?.HubConnectionBuilder) {
+            return null;
+        }
+
+        const nextConnection = new window.signalR.HubConnectionBuilder()
             .withUrl("/hubs/notifications?sessionId=" + encodeURIComponent(sessionId))
             .withAutomaticReconnect()
             .build();
@@ -342,6 +414,11 @@
         }
 
         connection = createNotificationConnection();
+        if (!connection) {
+            setConn("клиент SignalR не загрузился");
+            return;
+        }
+
         try {
             await connection.start();
             setConn("подключено");
@@ -351,7 +428,11 @@
     }
 
     connection = createNotificationConnection();
-    connection.start().then(() => setConn("подключено")).catch(() => setConn("нет связи"));
+    if (connection) {
+        connection.start().then(() => setConn("подключено")).catch(() => setConn("нет связи"));
+    } else {
+        setConn("клиент SignalR не загрузился");
+    }
 
     const filterSelect = document.getElementById("filter");
     filterSelect.onchange = () => {
@@ -463,7 +544,7 @@
 
     async function logout() {
         localStorage.removeItem("authSessionId");
-        sessionId = crypto.randomUUID();
+        sessionId = createSessionId();
         localStorage.setItem("anonSessionId", sessionId);
         updateAuthUI();
         document.getElementById("history").innerHTML = "";
@@ -497,6 +578,10 @@
                 return;
             }
             addTaskRow(data.id, filterSelect.value, data.sessionId, !!authSid);
+            const taskToken = authSid || data.sessionId;
+            if (!connection || connection.state !== window.signalR?.HubConnectionState?.Connected) {
+                watchTaskStatus(data.id, taskToken);
+            }
         } catch (err) {
             alert("Не удалось связаться с WebApi. Он запущен?");
         }
