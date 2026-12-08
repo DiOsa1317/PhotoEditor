@@ -14,7 +14,7 @@ concurrency:
 env:
   DOTNET_VERSION: '8.0.x'
   SOLUTION_FILE: 'PhotoEditor.sln'
-  MIN_COVERAGE_PERCENT: '20'
+  MIN_COVERAGE_PERCENT: '60'
 
 jobs:
   lint:
