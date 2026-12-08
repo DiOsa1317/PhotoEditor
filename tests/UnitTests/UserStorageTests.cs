@@ -10,7 +10,7 @@ namespace UnitTests;
 public class UserStorageTests
 {
     [Test]
-    public void RamUserRepository_RejectsDuplicateLoginWithDifferentUserId()
+    public void RamUserRepositoryRejectsDuplicateLoginWithDifferentUserId()
     {
         var repository = new RamUserRepository();
         var existingUser = CreateUser("existing-login");
@@ -25,7 +25,7 @@ public class UserStorageTests
     }
 
     [Test]
-    public void RamSessionRepository_RejectsDuplicateSessionId_AndInvalidatesUnknownSession()
+    public void RamSessionRepositoryRejectsDuplicateSessionIdAndInvalidatesUnknownSession()
     {
         var repository = new RamSessionRepository();
         var owner = CreateUser("owner");
@@ -41,7 +41,7 @@ public class UserStorageTests
     }
 
     [Test]
-    public void RegisterAndLogin_CreatesValidSession_AndRejectsDuplicateRegistration()
+    public void RegisterAndLoginCreatesValidSessionAndRejectsDuplicateRegistration()
     {
         var userRepository = new RamUserRepository();
         var sessionRepository = new RamSessionRepository();

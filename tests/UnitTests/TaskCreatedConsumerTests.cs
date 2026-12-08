@@ -60,7 +60,7 @@ public class TaskCreatedConsumerTests
     }
 
     [Test]
-    public async Task ProcessPendingTask_SetsCompleted()
+    public async Task ProcessPendingTaskSetsCompleted()
     {
         var task = CreateTask(Guid.NewGuid().ToString());
         var acquired = CreateTask(task.Id, ImageTaskStatus.Processing, attempts: 1);
@@ -97,7 +97,7 @@ public class TaskCreatedConsumerTests
     }
 
     [Test]
-    public async Task CompletedTask_IsIdempotent()
+    public async Task CompletedTaskIsIdempotent()
     {
         var task = CreateTask(Guid.NewGuid().ToString(), ImageTaskStatus.Completed);
         var taskRepo = new Mock<ITaskRepository>();
@@ -119,7 +119,7 @@ public class TaskCreatedConsumerTests
     }
 
     [Test]
-    public async Task TemporaryError_IsRethrown_AndLeaseReleased()
+    public async Task TemporaryErrorIsRethrownAndLeaseReleased()
     {
         var task = CreateTask(Guid.NewGuid().ToString());
         var acquired = CreateTask(task.Id, ImageTaskStatus.Processing, attempts: 1);
@@ -148,7 +148,7 @@ public class TaskCreatedConsumerTests
     }
 
     [Test]
-    public async Task FinalError_SetsFailed_WithoutRetry()
+    public async Task FinalErrorSetsFailedWithoutRetry()
     {
         var task = CreateTask(Guid.NewGuid().ToString());
         var acquired = CreateTask(task.Id, ImageTaskStatus.Processing, attempts: 1);
@@ -184,7 +184,7 @@ public class TaskCreatedConsumerTests
     }
 
     [Test]
-    public async Task ExpiredLease_IncrementsAttemptsExactlyOnce()
+    public async Task ExpiredLeaseIncrementsAttemptsExactlyOnce()
     {
         var task = CreateTask(Guid.NewGuid().ToString());
         var acquired = CreateTask(task.Id, ImageTaskStatus.Processing, attempts: 2);
@@ -216,7 +216,7 @@ public class TaskCreatedConsumerTests
     }
 
     [Test]
-    public async Task LeaseNotAcquired_IsNoOp()
+    public async Task LeaseNotAcquiredIsNoOp()
     {
         var task = CreateTask(Guid.NewGuid().ToString());
         var repo = new Mock<ITaskRepository>();
@@ -238,7 +238,7 @@ public class TaskCreatedConsumerTests
     }
 
     [Test]
-    public void ErrorClassifier_SplitsTransientAndFinal()
+    public void ErrorClassifierSplitsTransientAndFinal()
     {
         var classifier = new ErrorClassifier();
 

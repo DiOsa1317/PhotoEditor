@@ -38,7 +38,7 @@ public class TaskCreatedFaultConsumerTests
     }
 
     [Test]
-    public async Task Fault_MarksTaskFailed_AndPublishesTaskFailed()
+    public async Task FaultMarksTaskFailedAndPublishesTaskFailed()
     {
         var task = CreateTask(Guid.NewGuid().ToString());
 
@@ -61,7 +61,7 @@ public class TaskCreatedFaultConsumerTests
     }
 
     [Test]
-    public async Task Fault_CompletedTask_IsNoOp()
+    public async Task FaultCompletedTaskIsNoOp()
     {
         var task = CreateTask(Guid.NewGuid().ToString(), ImageTaskStatus.Completed);
 

@@ -14,7 +14,7 @@ public class MagickImageProcessorTests
     [TestCase(FilterType.Mirror)]
     [TestCase(FilterType.Blur)]
     [TestCase(FilterType.Sharpen)]
-    public async Task Process_KeepsImageSize(FilterType filterType)
+    public async Task ProcessKeepsImageSize(FilterType filterType)
     {
         var result = await Process(StepImage(), new FilterRequest(filterType, 2));
         using var image = new MagickImage(result);
@@ -28,7 +28,7 @@ public class MagickImageProcessorTests
 
     [TestCase(FilterType.Negative)]
     [TestCase(FilterType.Mirror)]
-    public async Task StepHalves_AreSwapped(FilterType filterType)
+    public async Task StepHalvesAreSwapped(FilterType filterType)
     {
         var result = await Process(StepImage(), new FilterRequest(filterType));
 
@@ -42,7 +42,7 @@ public class MagickImageProcessorTests
     }
 
     [Test]
-    public async Task Blur_SoftensStepEdge()
+    public async Task BlurSoftensStepEdge()
     {
         var result = await Process(StepImage(), new FilterRequest(FilterType.Blur, 2));
 
@@ -56,7 +56,7 @@ public class MagickImageProcessorTests
     }
 
     [Test]
-    public async Task Sharpen_ChangesInteriorOfCurvedGradient()
+    public async Task SharpenChangesInteriorOfCurvedGradient()
     {
         var source = RampMessage();
         var result = await Process(source, new FilterRequest(FilterType.Sharpen));

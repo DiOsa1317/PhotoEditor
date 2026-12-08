@@ -28,7 +28,7 @@ public class TaskAuthorizationTests
     }
 
     [Test]
-    public async Task Get_ReturnsUnauthorized_WhenBearerTokenIsMissing()
+    public async Task GetReturnsUnauthorizedWhenBearerTokenIsMissing()
     {
         var result = await _controller.Get("task-id");
 
@@ -39,7 +39,7 @@ public class TaskAuthorizationTests
     }
 
     [Test]
-    public async Task Get_ReturnsTask_WhenTaskBelongsToAuthenticatedUser()
+    public async Task GetReturnsTaskWhenTaskBelongsToAuthenticatedUser()
     {
         const string sessionId = "owner-session";
         var user = new User("owner", "owner-id", "hash", DateTime.UtcNow);
@@ -55,7 +55,7 @@ public class TaskAuthorizationTests
     }
 
     [Test]
-    public async Task Get_ReturnsNotFound_WhenTaskBelongsToAnotherUser()
+    public async Task GetReturnsNotFoundWhenTaskBelongsToAnotherUser()
     {
         const string sessionId = "requester-session";
         var user = new User("requester", "requester-id", "hash", DateTime.UtcNow);
@@ -71,7 +71,7 @@ public class TaskAuthorizationTests
     }
 
     [Test]
-    public async Task GetResult_ReturnsNotFound_AndDoesNotDownload_WhenTaskBelongsToAnotherUser()
+    public async Task GetResultReturnsNotFoundAndDoesNotDownloadWhenTaskBelongsToAnotherUser()
     {
         const string sessionId = "requester-session";
         var user = new User("requester", "requester-id", "hash", DateTime.UtcNow);
@@ -92,7 +92,7 @@ public class TaskAuthorizationTests
     }
 
     [Test]
-    public async Task GetResult_AllowsAuthenticatedOwnerWithDifferentSessionId()
+    public async Task GetResultAllowsAuthenticatedOwnerWithDifferentSessionId()
     {
         const string currentSessionId = "current-session";
         var user = new User("owner", "owner-id", "hash", DateTime.UtcNow);
@@ -114,7 +114,7 @@ public class TaskAuthorizationTests
     }
 
     [Test]
-    public async Task GetResult_AllowsAnonymousOwnerUsingTaskSessionId()
+    public async Task GetResultAllowsAnonymousOwnerUsingTaskSessionId()
     {
         const string sessionId = "anonymous-session";
         var task = CreateTask("anonymous-user-id");

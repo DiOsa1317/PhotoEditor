@@ -9,7 +9,7 @@ namespace UnitTests;
 public class MongoHealthCheckTests
 {
     [Test]
-    public async Task CheckHealthAsync_ReturnsHealthy_WhenPingSucceeds()
+    public async Task CheckHealthAsyncReturnsHealthyWhenPingSucceeds()
     {
         var database = new Mock<IMongoDatabase>();
         database
@@ -26,7 +26,7 @@ public class MongoHealthCheckTests
     }
 
     [Test]
-    public async Task CheckHealthAsync_ReturnsUnhealthy_WhenPingTimesOut()
+    public async Task CheckHealthAsyncReturnsUnhealthyWhenPingTimesOut()
     {
         var database = new Mock<IMongoDatabase>();
         database

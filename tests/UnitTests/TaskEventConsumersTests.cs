@@ -34,7 +34,7 @@ public class TaskEventConsumersTests
     }
 
     [Test]
-    public async Task TaskCompleted_IsSentToUsersGroup()
+    public async Task TaskCompletedIsSentToUsersGroup()
     {
         var message = new TaskCompleted(Guid.NewGuid(), Guid.NewGuid(), "file-123");
         var consumer = new TaskCompletedConsumer(_hub.Object, NullLogger<TaskCompletedConsumer>.Instance);
@@ -54,7 +54,7 @@ public class TaskEventConsumersTests
     }
 
     [Test]
-    public async Task TaskFailed_IsSentToUsersGroup()
+    public async Task TaskFailedIsSentToUsersGroup()
     {
         var message = new TaskFailed(Guid.NewGuid(), Guid.NewGuid(), "boom");
         var consumer = new TaskFailedConsumer(_hub.Object, NullLogger<TaskFailedConsumer>.Instance);

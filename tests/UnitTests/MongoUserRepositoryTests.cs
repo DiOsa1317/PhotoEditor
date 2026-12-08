@@ -8,7 +8,7 @@ namespace UnitTests;
 public class MongoUserRepositoryTests
 {
     [Test]
-    public void Constructor_CreatesUniqueIndexForLogin()
+    public void ConstructorCreatesUniqueIndexForLogin()
     {
         var indexManager = new Mock<IMongoIndexManager<User>>();
         CreateIndexModel<User>? createdIndex = null;

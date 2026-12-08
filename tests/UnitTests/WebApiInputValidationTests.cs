@@ -17,7 +17,7 @@ public class WebApiInputValidationTests
     [TestCase("user", "short")]
     [TestCase("", "password123")]
     [TestCase("user", "")]
-    public void CredentialsDto_RejectsValuesOutsideConfiguredLimits(string login, string password)
+    public void CredentialsDtoRejectsValuesOutsideConfiguredLimits(string login, string password)
     {
         var credentials = new CredentialsDto(login, password);
         var results = new List<ValidationResult>();
@@ -32,19 +32,19 @@ public class WebApiInputValidationTests
     }
 
     [Test]
-    public void CredentialsDto_RejectsLoginLongerThanMaximum()
+    public void CredentialsDtoRejectsLoginLongerThanMaximum()
     {
         Assert.That(IsValid(new CredentialsDto(new string('a', 33), "password123")), Is.False);
     }
 
     [Test]
-    public void CredentialsDto_RejectsPasswordLongerThanMaximum()
+    public void CredentialsDtoRejectsPasswordLongerThanMaximum()
     {
         Assert.That(IsValid(new CredentialsDto("user", new string('p', 129))), Is.False);
     }
 
     [Test]
-    public void CredentialsDto_AcceptsValuesAtLengthLimits()
+    public void CredentialsDtoAcceptsValuesAtLengthLimits()
     {
         var minimumCredentials = new CredentialsDto("abc", "12345678");
         var maximumCredentials = new CredentialsDto(new string('a', 32), new string('p', 128));
@@ -57,7 +57,7 @@ public class WebApiInputValidationTests
     }
 
     [Test]
-    public async Task Create_RejectsFileWithUnsupportedSignature()
+    public async Task CreateRejectsFileWithUnsupportedSignature()
     {
         var fileStorage = new Mock<IFileStorage>();
         var controller = CreateController(fileStorage);
@@ -78,7 +78,7 @@ public class WebApiInputValidationTests
     [TestCase("jpeg", "image/jpeg")]
     [TestCase("png", "image/png")]
     [TestCase("webp", "image/webp")]
-    public async Task Create_AcceptsSupportedImageSignatures(string format, string expectedContentType)
+    public async Task CreateAcceptsSupportedImageSignatures(string format, string expectedContentType)
     {
         var fileStorage = new Mock<IFileStorage>();
         fileStorage
@@ -115,7 +115,7 @@ public class WebApiInputValidationTests
     }
 
     [Test]
-    public async Task Create_AcceptsFileExactlyTenMebibytes()
+    public async Task CreateAcceptsFileExactlyTenMebibytes()
     {
         var content = new byte[10 * 1024 * 1024];
         Array.Copy(GetImageSignature("png"), content, 8);
@@ -144,7 +144,7 @@ public class WebApiInputValidationTests
     }
 
     [Test]
-    public async Task Create_RejectsFileLargerThanTenMebibytes()
+    public async Task CreateRejectsFileLargerThanTenMebibytes()
     {
         var controller = CreateController(new Mock<IFileStorage>());
         var file = CreateFile(new byte[10 * 1024 * 1024 + 1]);
@@ -156,7 +156,7 @@ public class WebApiInputValidationTests
     }
 
     [Test]
-    public async Task Create_RejectsUndefinedNumericFilter()
+    public async Task CreateRejectsUndefinedNumericFilter()
     {
         var controller = CreateController(new Mock<IFileStorage>());
         var pngHeader = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
